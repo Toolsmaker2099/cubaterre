@@ -1,0 +1,22 @@
+# Cubaterre (nom provisoire)
+
+Jeu de construction par blocs, créatif et solo. Three.js + TypeScript, site statique.
+
+- `npm install`, puis `npm run dev` pour développer.
+- `npm run build` produit le site dans `dist/` (installable, jouable hors ligne).
+- `npm run build:lien` produit la version de test en un seul fichier dans `dist-lien/`.
+- `src/world.ts` : `World.apply()` est le seul point qui modifie un bloc. Le multijoueur s'y branchera (`'local'` / `'remote'`).
+- `src/terrain.ts` : relief déterministe à partir d'une graine. Le modifier change les mondes déjà créés.
+- `src/storage.ts` : IndexedDB, graine + joueur + blocs modifiés seulement.
+- `src/blocks.ts` : registre des blocs. Ne jamais renuméroter les identifiants.
+- `src/input.ts` : clavier, souris, tactile. `src/view.ts` et `src/mesher.ts` : affichage. `src/textures.ts` : textures dessinées par le code.
+
+## Mise en ligne
+Chaque envoi sur `main` construit le site et le publie sur GitHub Pages (`.github/workflows/deploy.yml`).
+À régler une fois dans le dépôt : Settings > Pages > Source : « GitHub Actions ».
+Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est généré par `vite.config.ts` à partir de `sw.template.js`.
+
+## Eau, TNT, personnage
+- `src/fluid.ts` : écoulement (identifiant 13 = source, 16 à 22 = eau courante). En multijoueur, un seul poste devra le calculer.
+- `src/tnt.ts` : charges allumées et explosions, dégâts appliqués via `World.apply()`.
+- `src/avatar.ts` : personnage original et animations ; `WorldView.follow()` gère les trois vues.

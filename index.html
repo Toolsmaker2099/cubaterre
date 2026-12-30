@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Cubaterre</title>
+<meta name="claude:search" content="Jeu de construction en blocs en 3D, en français, dans l'esprit des jeux voxel de type bac à sable. On dirige un petit explorateur à chapeau, vu de dos, de face ou par ses yeux. On explore un monde généré, on marche, saute, vole, casse et pose quatorze sortes de blocs, dont de l'eau qui s'écoule et de la TNT qui explose. Mode créatif, solo, au clavier et à la souris ou au doigt. Le menu s'affiche par-dessus un paysage cubique coloré.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="description" content="Un monde entier en blocs à explorer, creuser et construire.">
+<meta name="theme-color" content="#3f8fd8">
+%PWA%
+</head>
+<body>
+<canvas id="view" aria-label="Monde de Cubaterre"></canvas>
+<div id="hud">
+  <div id="cross"></div>
+  <div id="hint">E : allumer la mèche</div>
+  <div id="bar" role="toolbar" aria-label="Blocs"></div>
+  <div id="label"></div>
+  <div id="toast" role="status"></div>
+  <button id="b-pause" type="button" aria-label="Pause"><svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor"><path d="M3 2h4v14H3zM11 2h4v14h-4z"/></svg></button>
+  <button id="b-view" type="button" aria-label="Changer de vue"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="7" r="4.5"/><path d="M4 21c0-5 3.5-8 8-8s8 3 8 8z"/></svg></button>
+  <div id="stick" class="pad" aria-label="Se déplacer"><div id="knob"></div></div>
+  <div id="acts" class="pad">
+    <button id="b-fire" type="button">Allumer</button>
+    <button id="b-up" type="button"><span class="alt">Monter</span><span>Sauter</span></button>
+    <button id="b-fly" type="button">Voler</button>
+    <button id="b-down" type="button">Descendre</button>
+    <button id="b-break" type="button">Casser</button>
+    <button id="b-place" type="button">Poser</button>
+  </div>
+</div>
+<main id="menu"><div class="in">
+  <section>
+    <h1>Cubaterre</h1>
+    <p class="lead">Un monde entier en blocs. Explore-le, creuse-le, construis ce que tu veux.</p>
+    <button id="play" type="button" disabled>Jouer</button>
+    <p id="status" role="status">Création du monde</p>
+  </section>
+  <aside>
+    <h2>Commandes</h2>
+    <dl class="only-mouse">
+      <dt>ZQSD</dt><dd>se déplacer (WASD en QWERTY)</dd>
+      <dt>Souris</dt><dd>regarder</dd>
+      <dt>Clic gauche</dt><dd>casser un bloc</dd>
+      <dt>Clic droit</dt><dd>poser un bloc</dd>
+      <dt>Espace</dt><dd>sauter, monter en vol</dd>
+      <dt>F</dt><dd>voler ou atterrir, Maj pour descendre</dd>
+      <dt>R</dt><dd>aller plus vite</dd>
+      <dt>Molette</dt><dd>changer de bloc (ou touches 1 à 0)</dd>
+      <dt>V</dt><dd>changer de vue (dos, face, yeux)</dd>
+      <dt>E</dt><dd>allumer la TNT visée</dd>
+      <dt>Échap</dt><dd>pause</dd>
+    </dl>
+    <dl class="only-touch">
+      <dt>Joystick</dt><dd>se déplacer</dd>
+      <dt>Glisser</dt><dd>regarder autour de soi</dd>
+      <dt>Toucher</dt><dd>poser un bloc à cet endroit</dd>
+      <dt>Appui long</dt><dd>casser le bloc touché</dd>
+      <dt>Bouton visage</dt><dd>changer de vue (dos, face, yeux)</dd>
+      <dt>Allumer</dt><dd>vise une TNT pour voir ce bouton</dd>
+      <dt>Boutons</dt><dd>casser ou poser au centre de l'écran</dd>
+    </dl>
+    <h2>Réglages</h2>
+    <div class="line"><span>Heure</span><div class="seg"><button type="button" data-time="jour">Jour</button><button type="button" data-time="soir">Soir</button><button type="button" data-time="nuit">Nuit</button></div></div>
+    <div class="row"><label for="distance">Distance d'affichage</label><output id="distance-v"></output><input id="distance" type="range" min="3" max="14" step="1"></div>
+    <div class="row"><label for="sensitivity">Sensibilité de la vue</label><input id="sensitivity" type="range" min="0.3" max="2.5" step="0.1"></div>
+    <div class="line"><label for="sound">Sons</label><input id="sound" type="checkbox"></div>
+    <div class="more"><button id="install" type="button" hidden>Installer le jeu</button><button id="full" type="button">Plein écran</button><button id="fresh" type="button">Nouveau monde</button></div>
+    <p id="install-help" hidden></p>
+  </aside>
+</div></main>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,65 @@
+import { AIR, FLOW, IS_SOLID, IS_WATER, WATER, waterLevel } from './blocks';
+import { CS, H, SEA } from './terrain';
+import { chunkKey, type World } from './world';
+
+const TICK = 0.22, MAX_PER_TICK = 500;
+const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+/**
+ * Écoulement de l'eau. Une source (niveau 8) reste en place ; l'eau courante (7 à 1) dépend de ses voisines
+ * et disparaît quand plus rien ne l'alimente. Seules les cases proches d'un changement sont recalculées.
+ */
+export class Fluid {
+  private queue = new Map<string, [number, number, number]>();
+  private wait = 0;
+  constructor(private world: World) {
+    world.onEdit(e => this.wake(e.x, e.y, e.z));
+    // Reprend un écoulement interrompu par la fermeture du jeu ou l'éloignement du joueur.
+    world.onLoad(c => world.edits.get(chunkKey(c.cx, c.cz))?.forEach((id, i) => {
+      if (IS_WATER[id]) this.wake(c.cx * CS + (i % CS), Math.floor(i / (CS * CS)), c.cz * CS + (Math.floor(i / CS) % CS));
+    }));
+  }
+  get pending(): number { return this.queue.size; }
+
+  private add(x: number, y: number, z: number): void { if (y > 0 && y < H) this.queue.set(`${x},${y},${z}`, [x, y, z]); }
+  private wake(x: number, y: number, z: number): void {
+    this.add(x, y, z); this.add(x, y - 1, z); this.add(x, y + 1, z);
+    for (const [a, b] of SIDES) this.add(x + a, y, z + b);
+  }
+
+  update(dt: number): void {
+    this.wait += dt;
+    if (this.wait < TICK) return;
+    this.wait = 0;
+    // Tout est calculé avant d'être appliqué, pour que l'eau avance d'une case par pas dans toutes les directions.
+    const changes: [number, number, number, number][] = [];
+    for (const [key, [x, y, z]] of this.queue) {
+      if (changes.length >= MAX_PER_TICK) break;
+      this.queue.delete(key);
+      if (!this.world.chunks.has(chunkKey(x >> 4, z >> 4))) continue;
+      const now = this.world.get(x, y, z);
+      if (now === WATER || (now !== AIR && !IS_WATER[now])) continue;
+      const next = this.wanted(x, y, z);
+      if (next !== now) changes.push([x, y, z, next]);
+    }
+    for (const [x, y, z, id] of changes) this.world.apply({ x, y, z, id });
+  }
+
+  private wanted(x: number, y: number, z: number): number {
+    const w = this.world;
+    if (IS_WATER[w.get(x, y + 1, z)]) return FLOW;
+    let best = 0, sources = 0;
+    for (const [a, b] of SIDES) {
+      const id = w.get(x + a, y, z + b);
+      if (!IS_WATER[id]) continue;
+      if (id === WATER) sources++;
+      const under = w.get(x + a, y - 1, z + b);
+      // L'eau ne s'étale que si elle est posée sur quelque chose ; sinon elle tombe.
+      if (IS_SOLID[under] || (id === WATER && under === WATER)) best = Math.max(best, waterLevel(id) - 1);
+    }
+    // Mers et lacs se referment ; plus haut, un bassin du joueur peut être vidé.
+    const under = w.get(x, y - 1, z);
+    if (sources >= 2 && y <= SEA && (IS_SOLID[under] || under === WATER)) return WATER;
+    return best ? FLOW + 7 - best : AIR;
+  }
+}

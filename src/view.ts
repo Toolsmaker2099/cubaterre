@@ -1,0 +1,339 @@
+import * as THREE from 'three';
+import { Avatar, type Pose } from './avatar';
+import { BLOCKS, IS_SOLID, LANTERN, TNT, type Pass } from './blocks';
+import { LAMP_REACH, meshChunk } from './mesher';
+import { CS, idx } from './terrain';
+import { makeTexture } from './textures';
+import type { Charge } from './tnt';
+import { chunkKey, mod, toChunk, type World } from './world';
+
+export type TimeOfDay = 'jour' | 'soir' | 'nuit';
+const C = (h: number) => { const c = new THREE.Color(); c.setHex(h, THREE.LinearSRGBColorSpace); return c; };
+const TIMES: Record<TimeOfDay, { zenith: THREE.Color; horizon: THREE.Color; light: THREE.Color; sun: THREE.Vector3; disc: THREE.Color; cloud: THREE.Color; stars: number }> = {
+  jour: { zenith: C(0x3f8fd8), horizon: C(0xc4e6f2), light: C(0xfffaf0), sun: new THREE.Vector3(0.5, 0.72, 0.36), disc: C(0xfff6d0), cloud: C(0xffffff), stars: 0 },
+  soir: { zenith: C(0x4a4f9c), horizon: C(0xffb27a), light: C(0xf0b48c), sun: new THREE.Vector3(0.93, 0.16, 0.32), disc: C(0xffe0a0), cloud: C(0xffc9b0), stars: 0.15 },
+  nuit: { zenith: C(0x0b1236), horizon: C(0x27396a), light: C(0x4a5c92), sun: new THREE.Vector3(-0.5, 0.62, 0.45), disc: C(0xe8efff), cloud: C(0x3a4a7c), stars: 1 },
+};
+
+const VERT = /* glsl */ `
+in vec4 aData;
+out vec2 vUv; flat out int vLayer; out float vShade; out float vSky; out float vLamp; out vec3 vW;
+uniform float uTime; uniform float uWater;
+void main() {
+  int packed_ = int(aData.x + 0.5);
+  int corner = packed_ >> 6;
+  vLayer = packed_ & 63;
+  vUv = vec2(corner == 1 || corner == 2 ? 1. : 0., corner >= 2 ? 1. : 0.);
+  vShade = aData.y / 255.; vSky = aData.z / 255.; vLamp = aData.w / 255.;
+  vec4 w = modelMatrix * vec4(position, 1.);
+  if (uWater > .5 && abs(fract(position.y) - .88) < .004) w.y += (sin(w.x * .9 + uTime * 1.3) + sin(w.z * .7 + uTime)) * .035;
+  vW = w.xyz;
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+const FRAG = /* glsl */ `
+precision highp float; precision highp sampler2DArray;
+in vec2 vUv; flat in int vLayer; in float vShade; in float vSky; in float vLamp; in vec3 vW;
+out vec4 outColor;
+uniform sampler2DArray uTex; uniform float uTime; uniform float uWater; uniform float uCut;
+uniform vec3 uLight; uniform vec3 uFog; uniform vec2 uFogRange;
+void main() {
+  vec2 uv = uWater > .5 ? fract((vW.xz + vec2(uTime * .25, uTime * .12)) * .5) : vUv;
+  vec4 t = uWater > .5 ? textureLod(uTex, vec3(uv, float(vLayer)), 0.) : texture(uTex, vec3(uv, float(vLayer)));
+  if (uCut > .5 && t.a < .5) discard;
+  vec3 l = uLight * vSky + vec3(1., .74, .42) * smoothstep(0., 1., vLamp) * 1.05 * (1. - .75 * vSky * uLight.g) + vec3(.035, .04, .06);
+  vec3 c = t.rgb * l * vShade;
+  float d = distance(vW, cameraPosition);
+  float f = smoothstep(uFogRange.x, uFogRange.y, d);
+  float a = 1.;
+  if (uWater > .5) {
+    vec3 v = normalize(cameraPosition - vW);
+    float fr = pow(1. - abs(v.y), 3.);
+    c = mix(c, uFog * (.4 + .6 * vSky), fr * .55);
+    a = mix(.66, .93, fr);
+  }
+  outColor = vec4(mix(c, uFog, f), mix(a, 1., f));
+}`;
+const SKY_FRAG = /* glsl */ `
+precision highp float;
+in vec3 vD; out vec4 outColor;
+uniform vec3 uZenith, uFog, uSun, uDisc, uCloud; uniform float uTime, uStars, uPlain;
+float h(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+void main() {
+  vec3 d = normalize(vD);
+  vec3 c = mix(uFog, uZenith, pow(clamp(d.y * 1.25, 0., 1.), .65));
+  // Astre carré, comme le reste du monde.
+  vec3 s = normalize(uSun), r = normalize(cross(s, vec3(0, 1, 0))), u = cross(r, s);
+  vec2 q = vec2(dot(d, r), dot(d, u));
+  if (dot(d, s) > 0.) {
+    float e = max(abs(q.x), abs(q.y));
+    c = mix(c, uDisc, .45 * exp(-length(q) * 6.));
+    c = mix(c, uDisc, step(e, .055));
+  }
+  if (d.y > .02) {
+    if (uStars > 0.) { vec2 g = floor(d.xz / (d.y + .4) * 90.); c += step(.9965, h(g)) * uStars * .8 * smoothstep(.05, .3, d.y); }
+    vec2 p = floor(d.xz / d.y * 14. + vec2(uTime * .12, 0.)) * .16;
+    float k = n(p) * .65 + n(p * 2.3) * .35;
+    c = mix(c, uCloud, smoothstep(.56, .6, k) * .8 * smoothstep(.05, .28, d.y));
+  }
+  outColor = vec4(mix(c, uFog, uPlain), 1.);
+}`;
+
+const BITS = 260;
+interface View { meshes: THREE.Mesh[]; dirty: boolean }
+
+export type Eyes = 'yeux' | 'dos' | 'face';
+/** Cube centré d'un bloc donné, au même format de sommets que les morceaux du monde. */
+function cubeGeometry(id: number, size: number): THREE.BufferGeometry {
+  const b = BLOCKS[id], g = new THREE.BoxGeometry(size, size, size), n = g.getAttribute('normal'), uv = g.getAttribute('uv'), d = new Uint8Array(n.count * 4);
+  for (let i = 0; i < n.count; i++) {
+    const u = uv.getX(i) > 0.5, v = uv.getY(i) > 0.5, corner = v ? (u ? 2 : 3) : u ? 1 : 0;
+    d[i * 4] = (n.getY(i) > 0 ? b.top : n.getY(i) < 0 ? b.bottom : b.side) | (corner << 6);
+    d[i * 4 + 1] = (n.getY(i) > 0 ? 1 : n.getY(i) < 0 ? 0.55 : n.getX(i) ? 0.77 : 0.88) * 255; d[i * 4 + 2] = 255;
+  }
+  g.setAttribute('aData', new THREE.BufferAttribute(d, 4));
+  return g;
+}
+
+/** Affichage : traduit le monde en géométrie. Ne modifie jamais les blocs. */
+export class WorldView {
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(72, 1, 0.08, 1000);
+  readonly renderer: THREE.WebGLRenderer;
+  private mats: Record<Pass, THREE.ShaderMaterial>;
+  private shared: Record<string, THREE.IUniform>;
+  private views = new Map<number, View>();
+  private ring: [number, number][] = [];
+  private radius = 0;
+  private idle = false;
+  private at = '';
+  /** Morceaux modifiés depuis la dernière image : refaits une seule fois chacun, même après 200 blocs cassés. */
+  private urgent = new Set<number>();
+  private charges: THREE.Mesh[] = [];
+  private chargeGeo = cubeGeometry(TNT, 0.98);
+  private flash = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 });
+  private sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
+  private outline: THREE.LineSegments;
+  private bits: { m: THREE.InstancedMesh; p: { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; size: number }[]; next: number };
+  private time: TimeOfDay = 'jour';
+  readonly avatar: Avatar;
+  private handGeo = new Map<number, THREE.BufferGeometry>();
+  world!: World;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+    this.shared = {
+      uTex: { value: makeTexture(this.renderer) }, uTime: { value: 0 }, uLight: { value: new THREE.Color() },
+      uFog: { value: new THREE.Color() }, uFogRange: { value: new THREE.Vector2(50, 80) },
+      uZenith: { value: new THREE.Color() }, uSun: { value: new THREE.Vector3() }, uDisc: { value: new THREE.Color() },
+      uCloud: { value: new THREE.Color() }, uStars: { value: 0 }, uPlain: { value: 0 },
+    };
+    const mat = (pass: Pass) => new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: FRAG,
+      uniforms: { ...this.shared, uWater: { value: pass === 'water' ? 1 : 0 }, uCut: { value: pass === 'cutout' ? 1 : 0 } },
+      transparent: pass === 'water', depthWrite: pass !== 'water', side: pass === 'water' ? THREE.DoubleSide : THREE.FrontSide,
+    });
+    this.mats = { opaque: mat('opaque'), cutout: mat('cutout'), water: mat('water') };
+    this.avatar = new Avatar(this.mats.cutout);
+    this.scene.add(this.avatar.root, this.avatar.shadow);
+    this.sky = new THREE.Mesh(new THREE.SphereGeometry(400, 24, 16), new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3, side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: this.shared, fragmentShader: SKY_FRAG,
+      vertexShader: 'out vec3 vD; void main() { vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+    }));
+    this.sky.renderOrder = -1; this.sky.frustumCulled = false;
+    this.outline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.006, 1.006, 1.006)), new THREE.LineBasicMaterial({ color: 0x14202c, transparent: true, opacity: 0.75 }));
+    this.outline.visible = false;
+    const m = new THREE.InstancedMesh(new THREE.BoxGeometry(0.13, 0.13, 0.13), new THREE.MeshBasicMaterial(), BITS);
+    m.frustumCulled = false;
+    const p = Array.from({ length: BITS }, (_, i) => { m.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0)); m.setColorAt(i, C(0xffffff)); return { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, size: 1 }; });
+    this.bits = { m, p, next: 0 };
+    this.scene.add(this.sky, this.outline, m);
+    this.camera.rotation.order = 'YXZ';
+    this.setTime('jour');
+  }
+
+  setWorld(w: World): void {
+    for (const k of [...this.views.keys()]) this.drop(k);
+    this.urgent.clear();
+    this.world = w; this.idle = false;
+    w.onEdit((e, before) => {
+      const cx = e.x >> 4, cz = e.z >> 4, lamp = e.id === LANTERN || before === LANTERN, lx = e.x & 15, lz = e.z & 15;
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+        const touches = (dx === 0 || lx === (dx < 0 ? 0 : 15)) && (dz === 0 || lz === (dz < 0 ? 0 : 15));
+        const v = this.views.get(chunkKey(cx + dx, cz + dz));
+        if (!v) continue;
+        if (touches) this.urgent.add(chunkKey(cx + dx, cz + dz));
+        else if (lamp) { v.dirty = true; this.idle = false; }
+      }
+    });
+  }
+  setTime(t: TimeOfDay): void {
+    const d = TIMES[t], s = this.shared; this.time = t;
+    s.uZenith.value.copy(d.zenith); s.uFog.value.copy(d.horizon); s.uLight.value.copy(d.light);
+    s.uSun.value.copy(d.sun); s.uDisc.value.copy(d.disc); s.uCloud.value.copy(d.cloud); s.uStars.value = d.stars;
+  }
+  setRadius(r: number): void {
+    if (r === this.radius) return;
+    this.radius = r; this.ring = []; this.idle = false; this.at = '';
+    for (let z = -r; z <= r; z++) for (let x = -r; x <= r; x++) if (x * x + z * z <= (r + 0.5) ** 2) this.ring.push([x, z]);
+    this.ring.sort((a, b) => a[0] ** 2 + a[1] ** 2 - b[0] ** 2 - b[1] ** 2);
+  }
+  resize(w: number, h: number, ratio: number): void {
+    this.renderer.setPixelRatio(ratio); this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    // En portrait, on élargit l'angle vertical pour garder une vue confortable.
+    this.camera.fov = w < h ? 84 : 72;
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** Charge les morceaux du plus proche au plus lointain, sans dépasser le temps accordé (ms). */
+  stream(x: number, z: number, budget: number): void {
+    const cx = toChunk(x), cz = toChunk(z), key = cx + ',' + cz;
+    if (key !== this.at) {
+      this.at = key; this.idle = false;
+      const far = this.radius + 2;
+      for (const k of [...this.views.keys()]) { const c = this.world.chunks.get(k); if (!c || Math.hypot(c.cx - cx, c.cz - cz) > far) this.drop(k); }
+      for (const [k, c] of this.world.chunks) if (Math.max(Math.abs(c.cx - cx), Math.abs(c.cz - cz)) > far + 2) this.world.chunks.delete(k);
+    }
+    for (const k of this.urgent) if (this.views.has(k)) { const c = this.world.chunks.get(k)!; this.build(c.cx, c.cz); }
+    this.urgent.clear();
+    if (this.idle) return;
+    const end = performance.now() + budget;
+    for (const [dx, dz] of this.ring) {
+      const v = this.views.get(chunkKey(cx + dx, cz + dz));
+      if (v && !v.dirty) continue;
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+        if (this.world.chunks.has(chunkKey(cx + dx + i, cz + dz + j))) continue;
+        this.world.ensure(cx + dx + i, cz + dz + j);
+        if (performance.now() > end) return;
+      }
+      this.build(cx + dx, cz + dz);
+      if (performance.now() > end) return;
+    }
+    this.idle = true;
+  }
+  /** Part (0 à 1) des morceaux affichés dans un petit rayon : sert à l'écran de chargement. */
+  progress(x: number, z: number, r = 3): number {
+    const near = this.ring.filter(([a, b]) => Math.hypot(a, b) <= r);
+    return near.filter(([a, b]) => this.views.has(chunkKey(toChunk(x) + a, toChunk(z) + b))).length / near.length;
+  }
+
+  private build(cx: number, cz: number): void {
+    const key = chunkKey(cx, cz);
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) this.world.ensure(cx + i, cz + j);
+    this.drop(key);
+    const geo = meshChunk(this.world, this.world.chunks.get(key)!), meshes: THREE.Mesh[] = [];
+    for (const pass of ['opaque', 'cutout', 'water'] as const) {
+      const g = geo[pass];
+      if (!g) continue;
+      const m = new THREE.Mesh(g, this.mats[pass]);
+      m.position.set(cx * CS, 0, cz * CS); m.updateMatrixWorld(); m.matrixAutoUpdate = false;
+      this.scene.add(m); meshes.push(m);
+    }
+    this.views.set(key, { meshes, dirty: false });
+  }
+  private drop(key: number): void {
+    this.views.get(key)?.meshes.forEach(m => { this.scene.remove(m); m.geometry.dispose(); });
+    this.views.delete(key);
+  }
+
+  highlight(b: { x: number; y: number; z: number } | null): void {
+    this.outline.visible = !!b;
+    if (b) this.outline.position.set(b.x + 0.5, b.y + 0.5, b.z + 0.5);
+  }
+  burst(x: number, y: number, z: number, color: number): void {
+    const { m, p } = this.bits;
+    for (let i = 0; i < 12; i++) {
+      const k = this.bits.next = (this.bits.next + 1) % p.length;
+      p[k] = { x: x + 0.15 + Math.random() * 0.7, y: y + 0.15 + Math.random() * 0.7, z: z + 0.15 + Math.random() * 0.7, vx: (Math.random() - 0.5) * 3, vy: 1.5 + Math.random() * 2.5, vz: (Math.random() - 0.5) * 3, life: 0.55, size: 1 };
+      m.setColorAt(k, C(color).multiply(TIMES[this.time].light).multiplyScalar(0.8 + Math.random() * 0.25));
+    }
+    m.instanceColor!.needsUpdate = true;
+  }
+
+  /** Bloc tenu en main par le personnage. */
+  hold(id: number): void {
+    let g = this.handGeo.get(id);
+    if (!g) this.handGeo.set(id, (g = cubeGeometry(id, 0.24)));
+    this.avatar.hold(g);
+  }
+  /**
+   * Place la caméra : dans les yeux du personnage, derrière lui ou devant lui.
+   * En vue extérieure, elle se rapproche s'il y a un mur derrière.
+   */
+  follow(p: Pose, eye: number, eyes: Eyes): void {
+    const cam = this.camera, y = p.y + eye;
+    cam.rotation.set(eyes === 'face' ? -p.pitch : p.pitch, p.yaw + (eyes === 'face' ? Math.PI : 0), 0);
+    cam.position.set(p.x, y, p.z);
+    let dist = 0;
+    if (eyes !== 'yeux') {
+      const back = new THREE.Vector3(0, 0, 1).applyEuler(cam.rotation), right = new THREE.Vector3(1, 0, 0).applyEuler(cam.rotation);
+      const max = eyes === 'dos' ? 4.4 : 3.4, side = eyes === 'dos' ? 0.6 : 0, up = eyes === 'dos' ? 0.3 : -0.2;
+      const at = (d: number) => { const k = d / max; return new THREE.Vector3(p.x + back.x * d + right.x * side * k, y + back.y * d + up * k, p.z + back.z * d + right.z * side * k); };
+      const clear = (v: THREE.Vector3) => {
+        for (const a of [-0.17, 0.17]) for (const b of [-0.17, 0.17]) for (const c of [-0.17, 0.17]) if (this.world.solid(Math.floor(v.x + a), Math.floor(v.y + b), Math.floor(v.z + c))) return false;
+        return true;
+      };
+      while (dist < max && clear(at(dist + 0.1))) dist += 0.1;
+      cam.position.copy(at(dist));
+    }
+    cam.updateMatrixWorld();
+    this.avatar.root.visible = this.avatar.shadow.visible = eyes !== 'yeux' && dist > 1;
+  }
+  animate(dt: number, p: Pose): void {
+    const shown = this.avatar.root.visible, x = Math.floor(p.x), z = Math.floor(p.z), c = this.world.chunks.get(chunkKey(x >> 4, z >> 4));
+    if (!shown || !c) return;
+    let sky = p.y + 1 >= c.top[mod(x) + mod(z) * CS] ? 1 : 0.5, lamp = 0, floor: number | null = null;
+    if (sky < 1) sky = Math.max(0.2, 0.6 - (c.top[mod(x) + mod(z) * CS] - p.y) * 0.022);
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) this.world.chunks.get(chunkKey((x >> 4) + i, (z >> 4) + j))?.lamps.forEach(l => { lamp = Math.max(lamp, 1 - Math.hypot(l[0] - p.x, l[1] - p.y - 1, l[2] - p.z) / LAMP_REACH); });
+    for (let y = Math.floor(p.y + 0.01); y > p.y - 7 && y >= 0; y--) if (IS_SOLID[c.data[idx(mod(x), y, mod(z))]]) { floor = y + 1; break; }
+    const l = TIMES[this.time].light, w = lamp * lamp * (3 - 2 * lamp) * (1 - 0.75 * sky * l.g);
+    this.avatar.update(dt, p, new THREE.Color(l.r * sky + w + 0.04, l.g * sky + w * 0.74 + 0.045, l.b * sky + w * 0.42 + 0.06), floor);
+  }
+  /** Boule de feu, fumée et débris. */
+  blast(x: number, y: number, z: number, debris: number[]): void {
+    const { m, p } = this.bits;
+    for (let i = 0; i < 64; i++) {
+      const k = this.bits.next = (this.bits.next + 1) % p.length, kind = i < 22 ? 'fire' : i < 38 ? 'smoke' : 'bit';
+      const a = Math.random() * 6.283, u = Math.random() * 2 - 1, s = Math.sqrt(1 - u * u), v = kind === 'fire' ? 9 : kind === 'smoke' ? 4 : 11;
+      p[k] = { x, y, z, vx: Math.cos(a) * s * v, vy: u * v + (kind === 'fire' ? 4 : 7), vz: Math.sin(a) * s * v, life: 0.35 + Math.random() * (kind === 'fire' ? 0.25 : 0.7), size: kind === 'bit' ? 1.6 : 5 + Math.random() * 5 };
+      const c = kind === 'fire' ? C([0xfff2b0, 0xffb347, 0xff7a3d][i % 3]) : kind === 'smoke' ? C([0x6d6a72, 0x9a969c][i % 2]) : C(debris.length ? debris[Math.floor(Math.random() * debris.length)] : 0x777777);
+      m.setColorAt(k, kind === 'fire' ? c : c.multiply(TIMES[this.time].light));
+    }
+    m.instanceColor!.needsUpdate = true;
+  }
+  /** Affiche les TNT allumées ; elles clignotent de plus en plus vite. */
+  showCharges(list: readonly Charge[]): void {
+    while (this.charges.length < list.length) {
+      const m = new THREE.Mesh(this.chargeGeo, this.mats.opaque);
+      m.add(new THREE.Mesh(new THREE.BoxGeometry(1.01, 1.01, 1.01), this.flash));
+      this.scene.add(m); this.charges.push(m);
+    }
+    this.charges.forEach((m, i) => {
+      const c = list[i];
+      m.visible = !!c;
+      if (!c) return;
+      m.position.set(c.x, c.y, c.z); m.scale.setScalar(1 + Math.max(0, 0.3 - c.fuse) * 0.5);
+      m.children[0].visible = Math.sin(14 / (c.fuse + 0.35)) > 0.2;
+    });
+  }
+
+  render(dt: number, underwater: boolean): void {
+    const s = this.shared, d = TIMES[this.time], R = this.radius * CS;
+    s.uTime.value = (s.uTime.value + dt) % 3600;
+    s.uPlain.value = underwater ? 1 : 0;
+    if (underwater) { s.uFog.value.setRGB(0.1, 0.4, 0.56).multiply(d.light); s.uFogRange.value.set(1, 22); }
+    else { s.uFog.value.copy(d.horizon); s.uFogRange.value.set(R * 0.55, R * 0.98); }
+    const { m, p } = this.bits, mt = new THREE.Matrix4();
+    p.forEach((b, i) => {
+      if (b.life <= 0) return;
+      b.life -= dt; b.vy -= 14 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+      const k = Math.max(0, Math.min(1, b.life * 3)) * b.size;
+      m.setMatrixAt(i, mt.makeScale(k, k, k).setPosition(b.x, b.y, b.z)); m.instanceMatrix.needsUpdate = true;
+    });
+    this.sky.position.copy(this.camera.position);
+    this.renderer.render(this.scene, this.camera);
+  }
+}

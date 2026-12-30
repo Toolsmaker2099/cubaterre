@@ -1,0 +1,180 @@
+import * as THREE from 'three';
+import { BLOCKS, LAYERS, T } from './blocks';
+import { rng } from './noise';
+
+/** Textures originales, dessinées par le code : aucune image à télécharger. Ligne 0 = bas du bloc. */
+export const S = 32;
+export const PIXELS = new Uint8Array(S * S * 4 * LAYERS);
+type RGB = [number, number, number];
+type Px = [number, number, number, number?];
+
+/** Bruit doux qui se raccorde d'un bloc à l'autre. */
+function tileNoise(seed: number, cells: number): (x: number, y: number) => number {
+  const r = rng(seed), g = Array.from({ length: cells * cells }, r);
+  return (x, y) => {
+    const u = (x / S) * cells, v = (y / S) * cells, a = Math.floor(u), b = Math.floor(v), s = (t: number) => t * t * (3 - 2 * t);
+    const at = (i: number, j: number) => g[(((i % cells) + cells) % cells) + (((j % cells) + cells) % cells) * cells];
+    const p = s(u - a), q = s(v - b);
+    return (at(a, b) * (1 - p) + at(a + 1, b) * p) * (1 - q) + (at(a, b + 1) * (1 - p) + at(a + 1, b + 1) * p) * q;
+  };
+}
+/** Cellules irrégulières raccordables : distance au bord et numéro de cellule. */
+function cells(seed: number, n: number): (x: number, y: number) => { edge: number; id: number; near: number } {
+  const r = rng(seed), k = S / n;
+  const pts = Array.from({ length: n * n }, (_, i) => [((i % n) + 0.18 + r() * 0.64) * k, (Math.floor(i / n) + 0.18 + r() * 0.64) * k]);
+  return (x, y) => {
+    let a = 1e9, b = 1e9, id = 0;
+    pts.forEach(([px, py], i) => {
+      let dx = Math.abs(x + 0.5 - px), dy = Math.abs(y + 0.5 - py);
+      dx = Math.min(dx, S - dx); dy = Math.min(dy, S - dy);
+      const q = Math.hypot(dx, dy);
+      if (q < a) { b = a; a = q; id = i; } else if (q < b) b = q;
+    });
+    return { edge: b - a, id, near: a };
+  };
+}
+const mix = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const mul = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k];
+const step = (v: number, n: number) => Math.round(v * n) / n;
+
+function paint(layer: number, fn: (x: number, y: number) => Px): void {
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const c = fn(x, y), i = (layer * S * S + y * S + x) * 4;
+    for (let k = 0; k < 3; k++) PIXELS[i + k] = Math.max(0, Math.min(255, c[k]!));
+    PIXELS[i + 3] = c[3] ?? 255;
+  }
+}
+
+function build(): void {
+  const n4 = tileNoise(1, 4), n8 = tileNoise(2, 8), n16 = tileNoise(3, 16), m4 = tileNoise(4, 4);
+  const pebble = cells(5, 5);
+  const dirt = (x: number, y: number): RGB => {
+    const p = pebble(x, y), base = mix([122, 79, 52], [160, 110, 74], step(n8(x, y) * 0.7 + n4(x, y) * 0.3, 5));
+    return p.id % 4 === 0 && p.near < 2.3 ? mix([176, 138, 104], [140, 104, 78], p.near / 2.3) : base;
+  };
+  const blades = cells(6, 8);
+  const grass = (x: number, y: number): RGB => {
+    const b = blades(x, y), base = mix([88, 156, 66], [142, 196, 82], step(n4(x, y) * 0.6 + n8(x, y) * 0.4, 6));
+    return b.near < 1.3 ? mix(base, b.id % 3 ? [184, 220, 104] : [62, 128, 62], 0.55) : base;
+  };
+  paint(T.dirt, dirt);
+  paint(T.grassTop, grass);
+  paint(T.grassSide, (x, y) => {
+    const fringe = S - 8 - 2.6 * Math.sin((x / S) * Math.PI * 8) - 3 * n16(x, 5);
+    if (y > fringe) return mul(grass(x, y), y > S - 3 ? 1.08 : 0.94);
+    return mul(dirt(x, y), y > fringe - 2 ? 0.72 : 1);
+  });
+  paint(T.stone, (x, y) => {
+    const strata = Math.sin(((y + 5 * n4(x, y)) / S) * Math.PI * 6), base = mix([118, 128, 146], [156, 166, 180], step(n8(x, y) * 0.5 + m4(x, y) * 0.5, 5));
+    return strata > 0.93 ? mul(base, 0.8) : strata < -0.95 ? mul(base, 1.1) : base;
+  });
+  const cob = cells(8, 4);
+  paint(T.cobble, (x, y) => {
+    const c = cob(x, y);
+    if (c.edge < 1.5) return [84, 78, 84];
+    const base = mix([140, 134, 132], [186, 178, 168], (c.id * 0.37) % 1);
+    return mul(base, c.edge < 3 ? 0.88 : 1.02 + (n16(x, y) - 0.5) * 0.12);
+  });
+  paint(T.sand, (x, y) => {
+    const w = Math.sin(((y + 3 * Math.sin((x / S) * Math.PI * 2)) / S) * Math.PI * 8);
+    return mul(mix([230, 196, 126], [246, 220, 156], step(n8(x, y), 5)), w > 0.8 ? 0.93 : 1);
+  });
+  paint(T.snow, (x, y) => mix([214, 228, 244], [252, 254, 255], step(n4(x, y) * 0.5 + n8(x, y) * 0.5 + 0.12, 5)));
+  paint(T.logSide, (x, y) => {
+    const w = Math.sin(((x + 2.4 * n4(x, y) * Math.sin((y / S) * Math.PI * 2)) / S) * Math.PI * 12);
+    return mix([84, 54, 40], [138, 94, 64], step(w * 0.35 + 0.4 + n16(x, y) * 0.3, 4));
+  });
+  paint(T.logTop, (x, y) => {
+    const r = Math.max(Math.abs(x - 15.5), Math.abs(y - 15.5)) * 0.5 + Math.hypot(x - 15.5, y - 15.5) * 0.5;
+    if (r > 14.6) return [98, 66, 46];
+    return Math.floor(r + n4(x, y) * 1.4) % 4 === 0 ? [184, 134, 84] : [222, 178, 118];
+  });
+  paint(T.planks, (x, y) => {
+    const row = Math.floor(y / 8), joint = (x + row * 11) % 32;
+    if (y % 8 === 0 || joint === 0) return [140, 92, 52];
+    const g = Math.sin(((x + n4(x, row * 9) * 9) / S) * Math.PI * 4 + row * 2 + y * 1.7);
+    const c = mix([204, 148, 86], [226, 176, 110], step(((row * 0.37) % 1) * 0.6 + g * 0.2 + 0.2, 5));
+    return y % 8 === 7 ? mul(c, 1.07) : c;
+  });
+  const leaf = cells(9, 6);
+  paint(T.leaves, (x, y) => {
+    const c = leaf(x, y);
+    if (c.edge < 0.9 && c.id % 5 === 0) return [40, 98, 58, 0];
+    return mul(mix([44, 118, 66], [112, 180, 84], (c.id * 0.41) % 1), c.edge < 2 ? 0.78 : c.near < 1.6 ? 1.15 : 1);
+  });
+  paint(T.bricks, (x, y) => {
+    const row = Math.floor(y / 8), bx = (x + (row % 2) * 8) % 32;
+    if (y % 8 < 1 || bx % 16 < 1) return [226, 204, 180];
+    const c = mix([176, 74, 54], [214, 110, 78], ((row * 3 + Math.floor(bx / 16) * 5) * 0.29) % 1);
+    return mul(c, y % 8 === 7 ? 1.1 : y % 8 === 1 ? 0.86 : 0.96 + n16(x, y) * 0.1);
+  });
+  paint(T.glass, (x, y) => {
+    const e = Math.min(x, y, S - 1 - x, S - 1 - y);
+    if (e < 2) return e === 0 ? [150, 206, 214] : [214, 242, 244];
+    const s = x - y;
+    return (s > -3 && s < 0 && x > 6 && x < 22) || (s === 4 && x > 12 && x < 24) ? [240, 252, 252] : [200, 236, 240, 0];
+  });
+  paint(T.lantern, (x, y) => {
+    const e = Math.min(x, y, S - 1 - x, S - 1 - y);
+    if (e < 3 || x === 15 || x === 16) return e === 2 ? [122, 74, 44] : [92, 54, 40];
+    return mix([255, 246, 196], [255, 176, 74], Math.min(1, Math.hypot(x - 15.5, y - 15.5) / 17));
+  });
+  paint(T.water, (x, y) => mix([44, 132, 184], [98, 190, 214], step(n4(x, y) * 0.6 + n8(x, y) * 0.4, 6)));
+  const TNT_TEXT = ['###.#..#.###', '.#..##.#..#.', '.#..#.##..#.', '.#..#..#..#.', '.#..#..#..#.'];
+  const stick = (x: number, y: number): RGB => {
+    const u = x % 8, c = mix([196, 58, 44], [236, 104, 72], step(1 - Math.abs(u - 3) / 5, 4));
+    return u === 7 ? [128, 34, 34] : y > 28 || y < 3 ? mul(c, 0.8) : c;
+  };
+  paint(T.tntSide, (x, y) => {
+    if (y < 9 || y > 22) return stick(x, y);
+    if (y === 9 || y === 22) return [255, 200, 87];
+    const r = Math.floor((20 - y) / 2), k = Math.floor((x - 4) / 2);
+    return r >= 0 && r < 5 && TNT_TEXT[r][k] === '#' ? [255, 246, 220] : [38, 52, 84];
+  });
+  paint(T.tntTop, (x, y) => {
+    const u = (x % 8) - 3.5, v = (y % 8) - 3.5, d = Math.hypot(u, v), hub = Math.hypot(x - 15.5, y - 15.5);
+    if (hub < 3.2) return hub < 1.6 ? [255, 214, 120] : [70, 60, 66];
+    return d < 1.2 ? [255, 200, 87] : d < 3.7 ? mix([232, 100, 70], [188, 54, 44], d / 3.7) : [104, 30, 34];
+  });
+  paint(T.bedrock, (x, y) => mix([40, 34, 50], [84, 74, 92], step(n8(x, y), 4)));
+}
+build();
+
+export function makeTexture(renderer: THREE.WebGLRenderer): THREE.DataArrayTexture {
+  const t = new THREE.DataArrayTexture(PIXELS, S, S, LAYERS);
+  t.format = THREE.RGBAFormat;
+  t.magFilter = THREE.NearestFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  t.needsUpdate = true;
+  return t;
+}
+
+/** Petite vue en volume d'un bloc, pour la barre de sélection. */
+export function blockIcon(id: number, size = 72): HTMLCanvasElement {
+  const b = BLOCKS[id], out = document.createElement('canvas');
+  out.width = out.height = size;
+  const g = out.getContext('2d')!;
+  g.imageSmoothingEnabled = false;
+  const face = (layer: number, shade: number) => {
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const q = c.getContext('2d')!, im = q.createImageData(S, S);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const i = (layer * S * S + (S - 1 - y) * S + x) * 4, o = (y * S + x) * 4;
+      for (let k = 0; k < 3; k++) im.data[o + k] = PIXELS[i + k] * shade;
+      im.data[o + 3] = Math.max(PIXELS[i + 3], 90);
+    }
+    q.putImageData(im, 0, 0);
+    return c;
+  };
+  const w = size * 0.44, h = size * 0.24, v = size * 0.48, cx = size / 2, y0 = size * 0.03;
+  const draw = (img: HTMLCanvasElement, a: number, bb: number, c: number, d: number, e: number, f: number) => {
+    g.setTransform(a / S, bb / S, c / S, d / S, e, f); g.drawImage(img, 0, 0);
+  };
+  draw(face(b.top, 1.05), w, h, -w, h, cx, y0);
+  draw(face(b.side, 0.86), w, h, 0, v, cx - w, y0 + h);
+  draw(face(b.side, 0.68), w, -h, 0, v, cx, y0 + 2 * h);
+  return out;
+}

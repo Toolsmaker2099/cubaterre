@@ -1,0 +1,3 @@
+/* Seulement l'alphabet latin : moins de fichiers à garder hors ligne. */
+@font-face { font-family: 'Titan One'; font-weight: 400; font-display: swap; src: url('@fontsource/titan-one/files/titan-one-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Nunito Variable'; font-weight: 200 1000; font-display: swap; src: url('@fontsource-variable/nunito/files/nunito-latin-wght-normal.woff2') format('woff2'); }
