@@ -34,9 +34,9 @@ button { cursor: pointer; border: 0; touch-action: manipulation; }
 #acts button { height: 60px; padding: 0; border-radius: 18px; background: var(--glass); border: 2px solid rgb(255 253 244 / .35); font-size: 14px; font-weight: 800; pointer-events: auto; touch-action: none; }
 #acts button.on, .flying #b-fly { background: var(--paper); color: var(--ink); }
 #b-fire { visibility: hidden; background: #ffd257 !important; color: #3a2200; }
-.on-tnt #b-fire { visibility: visible; }
+.can-use #b-fire { visibility: visible; }
 #hint { position: absolute; left: 50%; top: calc(50% + 26px); translate: -50%; padding: 4px 12px; border-radius: 10px; background: var(--glass); display: none; }
-.on-tnt:not(.touch) #hint { display: block; }
+.can-use:not(.touch):not(.riding) #hint { display: block; }
 #b-up { grid-column: 2; }
 #b-down { grid-column: 2; visibility: hidden; }
 .flying #b-down { visibility: visible; }
@@ -49,7 +49,7 @@ button { cursor: pointer; border: 0; touch-action: manipulation; }
 .touch #label { bottom: auto; top: calc(66px + var(--t)); }
 @media (max-width: 660px) {
   .touch #bar { grid-template-columns: repeat(7, minmax(0, 1fr)); width: calc(100vw - 72px - var(--l) - var(--r)); max-width: 330px; left: calc(8px + var(--l)); translate: none; }
-  .touch #label { top: calc(112px + var(--t)); }
+  .touch #label { top: calc(160px + var(--t)); }
 }
 
 #menu { position: fixed; inset: 0; overflow-y: auto; display: grid; padding: calc(28px + var(--t)) calc(5vw + var(--r)) calc(24px + var(--b)) calc(5vw + var(--l)); touch-action: pan-y;

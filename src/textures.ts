@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BLOCKS, LAYERS, T } from './blocks';
+import { BLOCKS, LAYERS, RAIL, T } from './blocks';
 import { rng } from './noise';
 
 /** Textures originales, dessinées par le code : aucune image à télécharger. Ligne 0 = bas du bloc. */
@@ -136,6 +136,18 @@ function build(): void {
     if (hub < 3.2) return hub < 1.6 ? [255, 214, 120] : [70, 60, 66];
     return d < 1.2 ? [255, 200, 87] : d < 3.7 ? mix([232, 100, 70], [188, 54, 44], d / 3.7) : [104, 30, 34];
   });
+  const gravel = cells(12, 9);
+  /** `across` : position en travers de la voie ; `along` : position le long, en traverses. */
+  const track = (x: number, y: number, across: number, along: number): Px => {
+    if (across < 2.5 || across > 29.5) return [130, 120, 112, 0];
+    const f = along - Math.floor(along);
+    if (f > 0.28 && f < 0.72 && across > 4 && across < 28) return mul(mix([112, 72, 48], [146, 98, 64], step(n16(x, y), 3)), f < 0.36 ? 0.8 : 1);
+    const c = gravel(x, y);
+    return c.edge < 1 ? [104, 98, 100] : mix([140, 132, 126], [184, 174, 160], (c.id * 0.41) % 1);
+  };
+  paint(T.railStraight, (x, y) => track(x, y, x + 0.5, y / 8));
+  paint(T.railCurve, (x, y) => track(x, y, Math.hypot(x + 0.5, y + 0.5), (Math.atan2(y + 0.5, x + 0.5) / (Math.PI / 2)) * 3));
+  paint(T.railMetal, (x, y) => mix([168, 178, 194], [208, 216, 226], step(n8(x, y), 3)));
   paint(T.bedrock, (x, y) => mix([40, 34, 50], [84, 74, 92], step(n8(x, y), 4)));
 }
 build();
@@ -169,6 +181,14 @@ export function blockIcon(id: number, size = 72): HTMLCanvasElement {
     q.putImageData(im, 0, 0);
     return c;
   };
+  if (id === RAIL) {
+    // Un tronçon de voie posé à plat, avec ses deux rails.
+    const top = face(b.top, 1), q = top.getContext('2d')!;
+    for (const x of [3, 25]) { q.fillStyle = '#5b6272'; q.fillRect(x, 0, 4, S); q.fillStyle = '#dfe6ee'; q.fillRect(x, 0, 2.5, S); }
+    g.setTransform((size * 0.48) / S, (size * 0.27) / S, (-size * 0.48) / S, (size * 0.27) / S, size / 2, size * 0.23);
+    g.drawImage(top, 0, 0);
+    return out;
+  }
   const w = size * 0.44, h = size * 0.24, v = size * 0.48, cx = size / 2, y0 = size * 0.03;
   const draw = (img: HTMLCanvasElement, a: number, bb: number, c: number, d: number, e: number, f: number) => {
     g.setTransform(a / S, bb / S, c / S, d / S, e, f); g.drawImage(img, 0, 0);

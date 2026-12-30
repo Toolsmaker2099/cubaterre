@@ -23,3 +23,24 @@ export function thud(kind: 'break' | 'place'): void {
   s.connect(f).connect(g).connect(ctx.destination); o.connect(og).connect(ctx.destination);
   s.start(t); o.start(t); o.stop(t + len);
 }
+/** Un souffle de vapeur. */
+export function chuff(distance: number, speed: number): void {
+  if (!sound.on || !ctx || ctx.state !== 'running' || distance > 40) return;
+  const t = ctx.currentTime, len = 0.13;
+  const b = ctx.createBuffer(1, ctx.sampleRate * len, ctx.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 1.5;
+  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  s.buffer = b; f.type = 'bandpass'; f.frequency.value = 500 + speed * 45; f.Q.value = 0.8; g.gain.value = 0.2 / (1 + distance / 6);
+  s.connect(f).connect(g).connect(ctx.destination); s.start(t);
+}
+/** Deux notes de sifflet au départ. */
+export function whistle(): void {
+  if (!sound.on || !ctx || ctx.state !== 'running') return;
+  const t = ctx.currentTime;
+  for (const [at, len] of [[0, 0.16], [0.24, 0.42]]) for (const hz of [587, 740]) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'triangle'; o.frequency.setValueAtTime(hz * 0.94, t + at); o.frequency.linearRampToValueAtTime(hz, t + at + 0.06);
+    g.gain.setValueAtTime(0.0001, t + at); g.gain.linearRampToValueAtTime(0.07, t + at + 0.04); g.gain.setValueAtTime(0.07, t + at + len - 0.06); g.gain.linearRampToValueAtTime(0.0001, t + at + len);
+    o.connect(g).connect(ctx.destination); o.start(t + at); o.stop(t + at + len);
+  }
+}

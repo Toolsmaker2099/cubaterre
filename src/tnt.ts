@@ -1,4 +1,4 @@
-import { AIR, BEDROCK, BLOCKS, BRICKS, COBBLE, IS_SOLID, IS_WATER, STONE, TNT } from './blocks';
+import { AIR, BEDROCK, BLOCKS, BRICKS, COBBLE, IS_RAIL, IS_SOLID, IS_WATER, STONE, TNT } from './blocks';
 import type { Vec, World } from './world';
 
 export interface Charge { x: number; y: number; z: number; vx: number; vy: number; vz: number; fuse: number }
@@ -39,7 +39,7 @@ export class Explosives {
     const R = Math.ceil(RADIUS), bx = Math.floor(c.x), by = Math.floor(c.y), bz = Math.floor(c.z), debris: number[] = [];
     for (let y = -R; y <= R; y++) for (let z = -R; z <= R; z++) for (let x = -R; x <= R; x++) {
       const X = bx + x, Y = by + y, Z = bz + z, id = this.world.get(X, Y, Z), d = Math.hypot(X + 0.5 - c.x, Y + 0.5 - c.y, Z + 0.5 - c.z);
-      if (d > RADIUS || !IS_SOLID[id] || id === BEDROCK) continue;
+      if (d > RADIUS || (!IS_SOLID[id] && !IS_RAIL[id]) || id === BEDROCK) continue;
       if (id === TNT) {
         const k = 4 / Math.max(1, d);
         this.light(X, Y, Z, 0.25 + Math.random() * 0.6, { x: (X + 0.5 - c.x) * k, y: 3 + Math.random() * 3, z: (Z + 0.5 - c.z) * k });

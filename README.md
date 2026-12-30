@@ -20,3 +20,8 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 - `src/fluid.ts` : écoulement (identifiant 13 = source, 16 à 22 = eau courante). En multijoueur, un seul poste devra le calculer.
 - `src/tnt.ts` : charges allumées et explosions, dégâts appliqués via `World.apply()`.
 - `src/avatar.ts` : personnage original et animations ; `WorldView.follow()` gère les trois vues.
+
+## Rails et trains
+- `src/rails.ts` : dix formes de rail (identifiants 23 à 32) et raccords automatiques, posés via `World.apply()`.
+- `src/trains.ts` : convois qui suivent la voie, accrochage, conduite. Les voitures ne sont pas des blocs : elles sont sauvegardées sous la clé `trains`.
+- `src/trainview.ts` : modèles de la locomotive et du wagon.

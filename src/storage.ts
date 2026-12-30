@@ -1,7 +1,8 @@
+import type { SavedCar } from './trains';
 import { chunkKey } from './world';
 
 export interface SavedPlayer { x: number; y: number; z: number; yaw: number; pitch: number; flying: boolean; slot: number }
-export interface SavedWorld { seed: number; player: SavedPlayer | null; edits: Map<number, Map<number, number>> }
+export interface SavedWorld { seed: number; player: SavedPlayer | null; edits: Map<number, Map<number, number>>; trains: SavedCar[][] }
 interface ChunkRow { key: string; blocks: number[] }
 
 const DB = 'cubaterre', META = 'meta', CHUNKS = 'chunks';
@@ -24,10 +25,11 @@ export class Store {
   async load(): Promise<SavedWorld | null> {
     if (!this.db) return null;
     const t = this.db.transaction([META, CHUNKS]);
-    const [seed, player, rows] = await Promise.all([
+    const [seed, player, rows, trains] = await Promise.all([
       result<number | undefined>(t.objectStore(META).get('seed')),
       result<SavedPlayer | undefined>(t.objectStore(META).get('player')),
       result<ChunkRow[]>(t.objectStore(CHUNKS).getAll()),
+      result<SavedCar[][] | undefined>(t.objectStore(META).get('trains')),
     ]);
     if (seed === undefined) return null;
     const edits = new Map<number, Map<number, number>>();
@@ -36,7 +38,7 @@ export class Store {
       for (let i = 0; i < blocks.length; i += 2) m.set(blocks[i], blocks[i + 1]);
       edits.set(chunkKey(cx, cz), m);
     }
-    return { seed, player: player ?? null, edits };
+    return { seed, player: player ?? null, edits, trains: trains ?? [] };
   }
   async reset(seed: number): Promise<void> {
     if (!this.db) return;
@@ -44,10 +46,10 @@ export class Store {
     t.objectStore(CHUNKS).clear(); t.objectStore(META).clear(); t.objectStore(META).put(seed, 'seed');
     await done(t);
   }
-  async save(player: SavedPlayer, chunks: { cx: number; cz: number; edits: Map<number, number> }[]): Promise<void> {
+  async save(player: SavedPlayer, trains: SavedCar[][], chunks: { cx: number; cz: number; edits: Map<number, number> }[]): Promise<void> {
     if (!this.db) return;
     const t = this.db.transaction([META, CHUNKS], 'readwrite');
-    t.objectStore(META).put(player, 'player');
+    t.objectStore(META).put(player, 'player'); t.objectStore(META).put(trains, 'trains');
     for (const c of chunks) t.objectStore(CHUNKS).put({ key: c.cx + ',' + c.cz, blocks: [...c.edits].flat() } satisfies ChunkRow);
     await done(t);
   }

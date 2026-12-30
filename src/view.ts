@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { Avatar, type Pose } from './avatar';
-import { BLOCKS, IS_SOLID, LANTERN, TNT, type Pass } from './blocks';
+import { BLOCKS, IS_RAIL, IS_SOLID, LANTERN, RAIL, TNT, type Pass } from './blocks';
 import { LAMP_REACH, meshChunk } from './mesher';
 import { CS, idx } from './terrain';
+import { isSlope } from './rails';
 import { makeTexture } from './textures';
+import { carModel, TrainView } from './trainview';
+import { isCar } from './trains';
 import type { Charge } from './tnt';
 import { chunkKey, mod, toChunk, type World } from './world';
 
@@ -115,10 +118,11 @@ export class WorldView {
   private flash = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 });
   private sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private outline: THREE.LineSegments;
-  private bits: { m: THREE.InstancedMesh; p: { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; size: number }[]; next: number };
+  private bits: { m: THREE.InstancedMesh; p: { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; size: number; g?: number }[]; next: number };
   private time: TimeOfDay = 'jour';
   readonly avatar: Avatar;
   private handGeo = new Map<number, THREE.BufferGeometry>();
+  readonly trains: TrainView;
   world!: World;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -137,6 +141,7 @@ export class WorldView {
     });
     this.mats = { opaque: mat('opaque'), cutout: mat('cutout'), water: mat('water') };
     this.avatar = new Avatar(this.mats.cutout);
+    this.trains = new TrainView(this.scene, (x, y, z) => this.lightAt(x, y, z));
     this.scene.add(this.avatar.root, this.avatar.shadow);
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(400, 24, 16), new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3, side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: this.shared, fragmentShader: SKY_FRAG,
@@ -156,7 +161,7 @@ export class WorldView {
 
   setWorld(w: World): void {
     for (const k of [...this.views.keys()]) this.drop(k);
-    this.urgent.clear();
+    this.urgent.clear(); this.trains.clear();
     this.world = w; this.idle = false;
     w.onEdit((e, before) => {
       const cx = e.x >> 4, cz = e.z >> 4, lamp = e.id === LANTERN || before === LANTERN, lx = e.x & 15, lz = e.z & 15;
@@ -239,9 +244,13 @@ export class WorldView {
     this.views.delete(key);
   }
 
-  highlight(b: { x: number; y: number; z: number } | null): void {
-    this.outline.visible = !!b;
-    if (b) this.outline.position.set(b.x + 0.5, b.y + 0.5, b.z + 0.5);
+  highlight(b: { x: number; y: number; z: number; id: number } | null, car: { x: number; y: number; z: number; yaw: number; pitch: number } | null = null): void {
+    this.outline.visible = !!b || !!car;
+    this.outline.rotation.set(0, 0, 0, 'YXZ'); this.outline.scale.setScalar(1);
+    if (car) { this.outline.position.set(car.x, car.y + 0.5, car.z); this.outline.scale.set(0.92, 1.04, 1.32); this.outline.rotation.set(car.pitch, car.yaw, 0); return; }
+    if (!b) return;
+    const h = IS_RAIL[b.id] && !isSlope(b.id - RAIL) ? 0.13 : 1;
+    this.outline.scale.y = h; this.outline.position.set(b.x + 0.5, b.y + h / 2, b.z + 0.5);
   }
   burst(x: number, y: number, z: number, color: number): void {
     const { m, p } = this.bits;
@@ -253,11 +262,19 @@ export class WorldView {
     m.instanceColor!.needsUpdate = true;
   }
 
+  /** Bouffée de fumée de la locomotive. */
+  puff(x: number, y: number, z: number): void {
+    const { m, p } = this.bits, k = this.bits.next = (this.bits.next + 1) % p.length;
+    p[k] = { x, y, z, vx: (Math.random() - 0.5) * 0.5, vy: 1.4 + Math.random() * 0.5, vz: (Math.random() - 0.5) * 0.5, life: 0.9, size: 1.3 + Math.random() * 1.2, g: 0.6 };
+    m.setColorAt(k, C([0xf2f0ea, 0xdad8d6][Math.floor(Math.random() * 2)]).multiply(TIMES[this.time].light));
+    m.instanceColor!.needsUpdate = true;
+  }
+
   /** Bloc tenu en main par le personnage. */
   hold(id: number): void {
     let g = this.handGeo.get(id);
-    if (!g) this.handGeo.set(id, (g = cubeGeometry(id, 0.24)));
-    this.avatar.hold(g);
+    if (!g) this.handGeo.set(id, (g = isCar(id) ? carModel(id) : id === RAIL ? cubeGeometry(id, 0.3).scale(1, 0.12, 1) : cubeGeometry(id, 0.24)));
+    this.avatar.hold(g, isCar(id));
   }
   /**
    * Place la caméra : dans les yeux du personnage, derrière lui ou devant lui.
@@ -282,15 +299,22 @@ export class WorldView {
     cam.updateMatrixWorld();
     this.avatar.root.visible = this.avatar.shadow.visible = eyes !== 'yeux' && dist > 1;
   }
-  animate(dt: number, p: Pose): void {
+  /** Lumière reçue par un personnage ou un train à cet endroit. */
+  private lightAt(px: number, py: number, pz: number): THREE.Color {
+    const x = Math.floor(px), z = Math.floor(pz), l = TIMES[this.time].light, c = this.world.chunks.get(chunkKey(x >> 4, z >> 4));
+    let sky = 1, lamp = 0;
+    if (c) { const top = c.top[mod(x) + mod(z) * CS]; if (py < top) sky = Math.max(0.2, 0.6 - (top - py + 1) * 0.022); }
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) this.world.chunks.get(chunkKey((x >> 4) + i, (z >> 4) + j))?.lamps.forEach(q => { lamp = Math.max(lamp, 1 - Math.hypot(q[0] - px, q[1] - py, q[2] - pz) / LAMP_REACH); });
+    const w = lamp * lamp * (3 - 2 * lamp) * (1 - 0.75 * sky * l.g);
+    return new THREE.Color(l.r * sky + w + 0.04, l.g * sky + w * 0.74 + 0.045, l.b * sky + w * 0.42 + 0.06);
+  }
+  /** `aboard` : debout dans un train, donc sans ombre au sol. */
+  animate(dt: number, p: Pose, aboard = false): void {
     const shown = this.avatar.root.visible, x = Math.floor(p.x), z = Math.floor(p.z), c = this.world.chunks.get(chunkKey(x >> 4, z >> 4));
     if (!shown || !c) return;
-    let sky = p.y + 1 >= c.top[mod(x) + mod(z) * CS] ? 1 : 0.5, lamp = 0, floor: number | null = null;
-    if (sky < 1) sky = Math.max(0.2, 0.6 - (c.top[mod(x) + mod(z) * CS] - p.y) * 0.022);
-    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) this.world.chunks.get(chunkKey((x >> 4) + i, (z >> 4) + j))?.lamps.forEach(l => { lamp = Math.max(lamp, 1 - Math.hypot(l[0] - p.x, l[1] - p.y - 1, l[2] - p.z) / LAMP_REACH); });
-    for (let y = Math.floor(p.y + 0.01); y > p.y - 7 && y >= 0; y--) if (IS_SOLID[c.data[idx(mod(x), y, mod(z))]]) { floor = y + 1; break; }
-    const l = TIMES[this.time].light, w = lamp * lamp * (3 - 2 * lamp) * (1 - 0.75 * sky * l.g);
-    this.avatar.update(dt, p, new THREE.Color(l.r * sky + w + 0.04, l.g * sky + w * 0.74 + 0.045, l.b * sky + w * 0.42 + 0.06), floor);
+    let floor: number | null = null;
+    if (!aboard) for (let y = Math.floor(p.y + 0.01); y > p.y - 7 && y >= 0; y--) if (IS_SOLID[c.data[idx(mod(x), y, mod(z))]]) { floor = y + 1; break; }
+    this.avatar.update(dt, p, this.lightAt(p.x, p.y + 1, p.z), floor);
   }
   /** Boule de feu, fumée et débris. */
   blast(x: number, y: number, z: number, debris: number[]): void {
@@ -329,7 +353,7 @@ export class WorldView {
     const { m, p } = this.bits, mt = new THREE.Matrix4();
     p.forEach((b, i) => {
       if (b.life <= 0) return;
-      b.life -= dt; b.vy -= 14 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+      b.life -= dt; b.vy -= (b.g ?? 14) * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
       const k = Math.max(0, Math.min(1, b.life * 3)) * b.size;
       m.setMatrixAt(i, mt.makeScale(k, k, k).setPosition(b.x, b.y, b.z)); m.instanceMatrix.needsUpdate = true;
     });
