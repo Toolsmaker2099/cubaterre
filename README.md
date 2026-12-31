@@ -39,14 +39,21 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 
 ## Formes
 - `src/shapes.ts` : tout bloc qui ne remplit pas sa case (escalier, demi-bloc, barrière, portillon, porte, trappe, échelle) est une liste de boîtes en seizièmes de case. Dessin, icône, objet en main, collisions, visée et contour en découlent.
-- Identifiants 80 à 180, orientation et état compris ; prochains libres : 181 à 199, puis dès 210 (200 à 209 réservés aux explosifs et à la foreuse). L'angle des escaliers et les raccords des barrières ne sont pas enregistrés : ils se déduisent des voisins.
+- Identifiants 80 à 180, orientation et état compris ; la suite est dans « Lumières et objets ». L'angle des escaliers et les raccords des barrières ne sont pas enregistrés : ils se déduisent des voisins.
 - Nouvel objet (torche, lampe...) : identifiants et nom dans `src/blocks.ts` (`shaped`, avec `glow` s'il éclaire), une ligne `register` dans `src/shapes.ts`, puis `LIBRARY`. Si sa pose dépend du regard ou d'un mur, l'ajouter à `plan()`.
 - Les morceaux sont en 16 bits et la couche de texture en 8 bits (256 au plus). Un identifiant inconnu, venu d'une version plus récente, est affiché comme de l'air mais reste dans la sauvegarde.
+
+## Lumières et objets
+- `src/objects.ts` : torche, bougies, feu de camp, cheminée et conduit, brasero, lampes, lampadaire, guirlande, blocs lumineux, lits, panneaux. Formes, pose (`planObject`), allumage (`flip`) et chute (`watchObjects`).
+- Identifiants 181 à 198 et 210 à 296, état compris. Libres : 199, 297 à 299, puis dès 340 (200 à 209 aux explosifs, 300 à 339 aux aiguillages). `TOGGLE` donne le même objet allumé ou éteint.
+- Une lumière se règle dans `src/blocks.ts` : `glow`, `tint` (couleur dans `TINTS`) et `dim` (plus faible). `lightField` (`src/mesher.ts`) calcule l'éclairage d'un morceau pour un coût qui ne dépend presque pas du nombre de lampes. Comme avant, la lumière traverse les murs.
+- Flammes : `glow: 2` sur une boîte, animée par le shader, donc sans calcul à chaque image. Fumée : douze feux au plus à la fois. Le feu ne brûle rien.
+- Panneaux : le texte est dans `World.signs`, changé seulement par `World.write()`, et sauvegardé dans la fiche du monde (`signs`). `src/signview.ts` n'affiche que les 32 plus proches.
 
 ## Sauvegarde en ligne
 - `src/cloud.ts` rapproche les mondes de l'appareil et leur copie dans le Worker Cloudflare « sauvegarde », partagé avec d'autres applis. Son adresse publique est dans `.env` ; vide, la fonction est masquée. Aucun secret dans ce dépôt.
 - Le joueur a un code (16 caractères, tiré au hasard). Sous ce code : le sommaire de ses mondes. Chaque monde est rangé sous un code calculé à partir du premier.
 - Dans le Worker, la ligne `cubaterre` de `APPS` autorise le site et limite un monde à 3 Mo compressés. Si l'adresse du jeu change, ajouter la nouvelle à `origins`.
-- Format d'un monde : `v: 1` pour le type « varie », `v: 2` avec `kind` pour les autres, afin qu'une ancienne version du jeu les refuse au lieu d'en changer le relief.
+- Format d'un monde : `v: 1` pour le type « varie », `v: 2` avec `kind` pour les autres, afin qu'une ancienne version du jeu les refuse au lieu d'en changer le relief ; `v: 3` avec `signs` dès qu'un panneau est écrit, pour qu'elle n'en perde pas le texte.
 - Deux appareils ont construit chacun de leur côté : les deux versions sont gardées, l'une sous le nom « … (copie) ».
 - Le KV gratuit accepte 1 000 écritures par jour, toutes applis comprises : garder des envois espacés.

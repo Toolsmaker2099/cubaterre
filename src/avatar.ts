@@ -56,6 +56,13 @@ export class Avatar {
   }
   /** Sans matière, c'est un objet coloré plutôt qu'un bloc texturé. */
   hold(g: THREE.BufferGeometry, mat: THREE.Material | null): void { this.held.geometry = g; this.held.material = mat ?? this.mat; }
+  /** Couché sur le dos dans un lit, pieds dans la case (x, z) et tête vers d ; null pour se relever. */
+  lie(bed: { x: number; y: number; z: number; d: number } | null): void {
+    if (!bed) { this.root.quaternion.identity(); return; }
+    const head = new THREE.Vector3([1, -1, 0, 0][bed.d], 0, [0, 0, 1, -1][bed.d]), down = new THREE.Vector3(0, -1, 0);
+    this.root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(head.clone().cross(down), head, down));
+    this.root.position.set(bed.x + 0.5 - head.x * 0.2, bed.y + 0.74, bed.z + 0.5 - head.z * 0.2);
+  }
   swing(): void { this.swingT = 1; }
 
   update(dt: number, p: Pose, light: THREE.Color, floor: number | null): void {

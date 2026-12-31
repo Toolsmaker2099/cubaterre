@@ -41,7 +41,7 @@ export class Input {
   constructor(private canvas: HTMLCanvasElement, private on: Actions) {
     this.keyboard(); this.mouse(); this.touchView(); this.joystick(); this.buttons();
     // Dans un champ du menu, l'appui long doit pouvoir proposer « Coller ».
-    addEventListener('contextmenu', e => { if (!(e.target instanceof Element && e.target.closest('input, .code'))) e.preventDefault(); });
+    addEventListener('contextmenu', e => { if (!(e.target instanceof Element && e.target.closest('input, textarea, .code'))) e.preventDefault(); });
     addEventListener('blur', () => this.release());
   }
 
@@ -130,8 +130,9 @@ export class Input {
       if (!this.active || !document.pointerLockElement || e.button > 2) return;
       e.preventDefault();
       const kind = kinds[e.button];
-      this.on.act(kind, null);
+      // La répétition d'abord : si l'action ouvre une fenêtre, stop() doit pouvoir l'arrêter.
       if (kind !== 'pick') { const t = setInterval(() => this.on.act(kind, null), REPEAT); this.timers.add(t); }
+      this.on.act(kind, null);
     });
     addEventListener('mouseup', () => { this.timers.forEach(clearInterval); this.timers.clear(); });
     addEventListener('wheel', e => {
@@ -235,7 +236,7 @@ export class Input {
     };
     for (const kind of ['break', 'place'] as const) {
       let t = 0;
-      hold($('b-' + kind), () => { this.on.act(kind, null); t = setInterval(() => this.on.act(kind, null), REPEAT + 60); }, () => clearInterval(t));
+      hold($('b-' + kind), () => { t = setInterval(() => this.on.act(kind, null), REPEAT + 60); this.on.act(kind, null); }, () => clearInterval(t));
     }
     // Un toucher : un coup. Garder le doigt appuyé : les coups défilent.
     for (const kind of ['undo', 'redo'] as const) {

@@ -1,6 +1,6 @@
 import type { Kind } from './terrain';
 import type { SavedCar } from './trains';
-import { chunkKey } from './world';
+import { chunkKey, type SavedSign } from './world';
 
 export interface SavedPlayer { x: number; y: number; z: number; yaw: number; pitch: number; flying: boolean; slot: number;
   /** Blocs de la barre. Absent avant la 0.7 : `slot` désigne alors une case de OLD_BAR. */
@@ -9,6 +9,8 @@ export interface SavedPlayer { x: number; y: number; z: number; yaw: number; pit
 export interface WorldRow {
   id: string; name: string; seed: number; player: SavedPlayer | null; trains: SavedCar[][];
   created: number; updated: number;
+  /** Textes des panneaux. Absent s'il n'y en a pas. */
+  signs?: SavedSign[];
   /** Type de monde. Absent des mondes créés avant ce choix : « varie ». */
   kind?: Kind;
   /** Dernière version en ligne connue de cet appareil (vide = jamais envoyé). */
@@ -108,7 +110,7 @@ export class Store {
     return !!row;
   }
   /** `create` : première écriture de ce monde. `edited` : autre chose que la position du joueur a changé. */
-  async save(w: { id: string; name: string; seed: number; kind: Kind }, create: boolean, edited: boolean, player: SavedPlayer, trains: SavedCar[][], chunks: { cx: number; cz: number; edits: Map<number, number> }[]): Promise<void> {
+  async save(w: { id: string; name: string; seed: number; kind: Kind }, create: boolean, edited: boolean, player: SavedPlayer, trains: SavedCar[][], signs: SavedSign[], chunks: { cx: number; cz: number; edits: Map<number, number> }[]): Promise<void> {
     if (!this.db) return;
     const now = Date.now(), rows = chunks.map((c): ChunkRow => ({ key: `${w.id}/${c.cx},${c.cz}`, blocks: [...c.edits].flat() }));
     const ok = await this.edit(w.id, (row, t) => {
@@ -116,7 +118,7 @@ export class Store {
       if (row?.deleted) return false;
       for (const c of rows) t.objectStore(CHUNKS).put(c);
       const base = row ?? { ...w, created: now, version: '', changed: 0 as const, stamp: 0 };
-      return { ...base, player, trains, updated: now, stamp: base.stamp + 1, changed: edited || base.changed === 2 ? 2 : 1 };
+      return { ...base, player, trains, signs: signs.length ? signs : undefined, updated: now, stamp: base.stamp + 1, changed: edited || base.changed === 2 ? 2 : 1 };
     });
     if (!ok) throw new Error('Ce monde a été supprimé dans un autre onglet');
   }
@@ -128,7 +130,7 @@ export class Store {
     return this.edit(id, (r, t) => {
       if (!r) return false;
       t.objectStore(CHUNKS).delete(range(id));
-      return { ...r, player: null, trains: [], deleted: true, stamp: r.stamp + 1, version: version ?? r.version, changed: version === undefined && r.version ? 2 : 0 };
+      return { ...r, player: null, trains: [], signs: undefined, deleted: true, stamp: r.stamp + 1, version: version ?? r.version, changed: version === undefined && r.version ? 2 : 0 };
     });
   }
   /** Note qu'un envoi a réussi ; reste « à envoyer » si le monde a bougé pendant ce temps. */

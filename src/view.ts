@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { Avatar, type Pose } from './avatar';
-import { BLOCKS, BOMBS, DRILL, GLOWS, IS_RAIL, IS_SHAPED, type Pass } from './blocks';
-import { LAMP_REACH, meshChunk, UV } from './mesher';
-import { aimParts, itemParts, type Part } from './shapes';
+import { BLOCKS, BOMBS, DRILL, GLOWS, IS_RAIL, IS_SHAPED, TINTS, type Pass } from './blocks';
+import { lampAt, meshChunk, UV } from './mesher';
+import { isSign } from './objects';
+import { aimParts, isFlat, itemParts, type Part } from './shapes';
 import { CS } from './terrain';
 import type { Slice } from './drill';
 import { drillModel } from './drillview';
@@ -10,6 +11,7 @@ import { isSlope, routesOf } from './rails';
 import { makeTexture } from './textures';
 import { carModel, TrainView } from './trainview';
 import { isCar } from './trains';
+import { SignView } from './signview';
 import type { Charge } from './tnt';
 import { chunkKey, mod, toChunk, type World } from './world';
 
@@ -23,20 +25,27 @@ const TIMES: Record<TimeOfDay, { zenith: THREE.Color; horizon: THREE.Color; ligh
 
 const VERT = /* glsl */ `
 in vec4 aData; in vec4 aTex;
-out vec2 vUv; flat out int vLayer; out float vShade; out float vSky; out float vLamp; out vec3 vW;
+out vec2 vUv; out vec3 vTint; flat out float vGlow; flat out int vLayer;
+uniform vec3 uTints[${TINTS.length}]; out float vShade; out float vSky; out float vLamp; out vec3 vW;
 uniform float uTime; uniform float uWater;
 void main() {
-  vLayer = int(aData.x + 0.5);
+  vLayer = int(aData.x + 0.5); vTint = uTints[int(aTex.z + .5)]; vGlow = min(aTex.w, 1.);
   vUv = aTex.xy / ${UV}.;
   vShade = aData.y / 255.; vSky = aData.z / 255.; vLamp = aData.w / 255.;
   vec4 w = modelMatrix * vec4(position, 1.);
   if (uWater > .5 && abs(fract(position.y) - .88) < .004) w.y += (sin(w.x * .9 + uTime * 1.3) + sin(w.z * .7 + uTime)) * .035;
+  if (aTex.w > 1.5) {
+    // Flamme : quatre images qui défilent, décalées d'un bloc à l'autre, et la pointe qui ondule.
+    float seed = dot(floor(w.xyz), vec3(1.7, 2.3, 3.1));
+    vLayer += int(mod(floor(uTime * 9. + seed), 4.));
+    if (aTex.y > 64.) w.xz += vec2(sin(uTime * 5. + seed), cos(uTime * 4.3 + seed)) * .025;
+  }
   vW = w.xyz;
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
 const FRAG = /* glsl */ `
 precision highp float; precision highp sampler2DArray;
-in vec2 vUv; flat in int vLayer; in float vShade; in float vSky; in float vLamp; in vec3 vW;
+in vec2 vUv; in vec3 vTint; flat in float vGlow; flat in int vLayer; in float vShade; in float vSky; in float vLamp; in vec3 vW;
 out vec4 outColor;
 uniform sampler2DArray uTex; uniform float uTime; uniform float uWater; uniform float uCut; uniform float uGlass;
 uniform vec3 uLight; uniform vec3 uFog; uniform vec2 uFogRange;
@@ -44,8 +53,8 @@ void main() {
   vec2 uv = uWater > .5 ? fract((vW.xz + vec2(uTime * .25, uTime * .12)) * .5) : vUv;
   vec4 t = uWater > .5 ? textureLod(uTex, vec3(uv, float(vLayer)), 0.) : texture(uTex, vec3(uv, float(vLayer)));
   if (uCut > .5 && t.a < .5) discard;
-  vec3 l = uLight * vSky + vec3(1., .74, .42) * smoothstep(0., 1., vLamp) * 1.05 * (1. - .75 * vSky * uLight.g) + vec3(.035, .04, .06);
-  vec3 c = t.rgb * l * vShade;
+  vec3 l = uLight * vSky + vTint * smoothstep(0., 1., vLamp) * 1.05 * (1. - .75 * vSky * uLight.g) + vec3(.035, .04, .06);
+  vec3 c = t.rgb * mix(l * vShade, vec3(1.), vGlow);
   float d = distance(vW, cameraPosition);
   float f = smoothstep(uFogRange.x, uFogRange.y, d);
   float a = uGlass > .5 ? t.a : 1.;
@@ -93,17 +102,18 @@ function blockGeometry(id: number, size: number): THREE.BufferGeometry {
   const def = BLOCKS[id], parts: readonly Part[] = itemParts(id), pos: number[] = [], dat: number[] = [], tex: number[] = [], ind: number[] = [];
   // Une porte est haute de deux cases : on la réduit pour qu'elle tienne dans la main.
   const top = Math.max(...parts.map(p => p.b[4])), k = size / Math.max(16, top);
-  for (const { b, tex: layer } of parts) {
+  for (const { b, tex: layer, glow = 0, fit } of parts) {
     const g = new THREE.BoxGeometry(b[3] - b[0], b[4] - b[1], b[5] - b[2]).translate((b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2);
     const p = g.getAttribute('position'), n = g.getAttribute('normal'), base = pos.length / 3;
     for (let i = 0; i < 24; i++) {
       const x = p.getX(i), y = p.getY(i), z = p.getZ(i), nx = n.getX(i), ny = n.getY(i);
-      const u = nx ? (nx > 0 ? 16 - z : z) : ny || n.getZ(i) > 0 ? x : 16 - x, v = ny ? (ny > 0 ? 16 - z : z) : y > 16 || (y === 16 && b[1] >= 16) ? y - 16 : y;
+      const u = nx ? (nx > 0 ? 16 - z : z) : ny || n.getZ(i) > 0 ? x : 16 - x, v = ny ? (ny > 0 ? 16 - z : z) : y - 16 * Math.floor(b[1] / 16);
       pos.push((x - 8) * k, (y - top / 2) * k, (z - 8) * k);
       dat.push(layer ?? (ny > 0 ? def.top : ny < 0 ? def.bottom : def.side), (ny > 0 ? 1 : ny < 0 ? 0.55 : nx ? 0.77 : 0.88) * 255, 255, 0);
-      tex.push(...[u, v].map(q => Math.max(0, Math.min(16, q)) * (UV / 16)), 0, 0);
+      const full = [nx ? (nx > 0 ? z < b[5] : z > b[2]) : ny || n.getZ(i) > 0 ? x > b[0] : x < b[3], y > b[1]];
+      tex.push(...[u, v].map((q, e) => (fit ? (full[e] ? UV : 0) : Math.max(0, Math.min(16, q)) * (UV / 16))), 0, glow);
     }
-    for (const i of g.index!.array) ind.push(base + i);
+    for (const i of g.index!.array) if (!isFlat(b, n.getX(i) ? 0 : n.getY(i) ? 1 : 2)) ind.push(base + i);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -139,6 +149,7 @@ export class WorldView {
   readonly avatar: Avatar;
   private handGeo = new Map<number, THREE.BufferGeometry>();
   readonly trains: TrainView;
+  readonly signs: SignView;
   world!: World;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -148,7 +159,7 @@ export class WorldView {
       uTex: { value: makeTexture(this.renderer) }, uTime: { value: 0 }, uLight: { value: new THREE.Color() },
       uFog: { value: new THREE.Color() }, uFogRange: { value: new THREE.Vector2(50, 80) },
       uZenith: { value: new THREE.Color() }, uSun: { value: new THREE.Vector3() }, uDisc: { value: new THREE.Color() },
-      uCloud: { value: new THREE.Color() }, uStars: { value: 0 }, uPlain: { value: 0 },
+      uCloud: { value: new THREE.Color() }, uTints: { value: TINTS.map(t => new THREE.Vector3(...t)) }, uStars: { value: 0 }, uPlain: { value: 0 },
     };
     const mat = (pass: Pass) => new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: FRAG,
@@ -158,6 +169,7 @@ export class WorldView {
     this.mats = { opaque: mat('opaque'), cutout: mat('cutout'), glass: mat('glass'), water: mat('water') };
     this.avatar = new Avatar();
     this.trains = new TrainView(this.scene, (x, y, z) => this.lightAt(x, y, z));
+    this.signs = new SignView(this.scene, (x, y, z) => this.lightAt(x, y, z));
     this.scene.add(this.avatar.root, this.avatar.shadow);
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(400, 24, 16), new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3, side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: this.shared, fragmentShader: SKY_FRAG,
@@ -183,9 +195,10 @@ export class WorldView {
 
   setWorld(w: World): void {
     for (const k of [...this.views.keys()]) this.drop(k);
-    this.urgent.clear(); this.trains.clear();
+    this.urgent.clear(); this.trains.clear(); this.signs.clear();
     this.world = w; this.idle = false;
     w.onEdit((e, before) => {
+      if (isSign(e.id) || isSign(before)) this.signs.refresh();
       const cx = e.x >> 4, cz = e.z >> 4, lamp = GLOWS[e.id] || GLOWS[before], lx = e.x & 15, lz = e.z & 15;
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
         const touches = (dx === 0 || lx === (dx < 0 ? 0 : 15)) && (dz === 0 || lz === (dz < 0 ? 0 : 15));
@@ -338,6 +351,14 @@ export class WorldView {
     m.instanceColor!.needsUpdate = true;
   }
 
+  /** Fumée d'un feu ou d'un conduit : elle monte lentement et se disperse. */
+  smoke(x: number, y: number, z: number): void {
+    const { m, p } = this.bits, k = this.bits.next = (this.bits.next + 1) % p.length;
+    p[k] = { x: x + (Math.random() - 0.5) * 0.3, y, z: z + (Math.random() - 0.5) * 0.3, vx: 0.15 + (Math.random() - 0.5) * 0.25, vy: 0.75 + Math.random() * 0.35, vz: (Math.random() - 0.5) * 0.25, life: 1.8 + Math.random(), size: 0.7 + Math.random() * 0.8, g: -0.05 };
+    m.setColorAt(k, C([0x8b888c, 0xa9a6a8, 0x767379][Math.floor(Math.random() * 3)]).multiply(TIMES[this.time].light.clone().lerp(C(0xffd9b0), 0.35)));
+    m.instanceColor!.needsUpdate = true;
+  }
+
   /** Bloc tenu en main par le personnage. */
   hold(id: number): void {
     let g = this.handGeo.get(id);
@@ -372,19 +393,20 @@ export class WorldView {
   /** Lumière reçue par un personnage ou un train à cet endroit. */
   private lightAt(px: number, py: number, pz: number): THREE.Color {
     const x = Math.floor(px), z = Math.floor(pz), l = TIMES[this.time].light, c = this.world.chunks.get(chunkKey(x >> 4, z >> 4));
-    let sky = 1, lamp = 0;
+    let sky = 1, lamp = 0, tint = 0;
     if (c) { const top = c.top[mod(x) + mod(z) * CS]; if (py < top) sky = Math.max(0.2, 0.6 - (top - py + 1) * 0.022); }
-    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) this.world.chunks.get(chunkKey((x >> 4) + i, (z >> 4) + j))?.lamps.forEach(q => { lamp = Math.max(lamp, 1 - Math.hypot(q[0] - px, q[1] - py, q[2] - pz) / LAMP_REACH); });
-    const w = lamp * lamp * (3 - 2 * lamp) * (1 - 0.75 * sky * l.g);
-    return new THREE.Color(l.r * sky + w + 0.04, l.g * sky + w * 0.74 + 0.045, l.b * sky + w * 0.42 + 0.06);
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) this.world.chunks.get(chunkKey((x >> 4) + i, (z >> 4) + j))?.lamps.forEach(q => { const v = lampAt((q[0] - px) ** 2 + (q[1] - py) ** 2 + (q[2] - pz) ** 2, q[4]); if (v > lamp) { lamp = v; tint = q[3]; } });
+    const w = lamp * lamp * (3 - 2 * lamp) * (1 - 0.75 * sky * l.g), t = TINTS[tint];
+    return new THREE.Color(l.r * sky + w * t[0] + 0.04, l.g * sky + w * t[1] + 0.045, l.b * sky + w * t[2] + 0.06);
   }
   /** `aboard` : debout dans un train, donc sans ombre au sol. */
-  animate(dt: number, p: Pose, aboard = false): void {
+  animate(dt: number, p: Pose, aboard = false, bed: { x: number; y: number; z: number; d: number } | null = null): void {
     const shown = this.avatar.root.visible, x = Math.floor(p.x), z = Math.floor(p.z), c = this.world.chunks.get(chunkKey(x >> 4, z >> 4));
     if (!shown || !c) return;
     let floor: number | null = null;
     if (!aboard) floor = this.world.floorUnder(p.x, p.z, p.x, p.z, p.y + 0.01, 7);
     this.avatar.update(dt, p, this.lightAt(p.x, p.y + 1, p.z), floor);
+    this.avatar.lie(bed);
   }
   /** Boule de feu, fumée et débris. `power` : 1 pour la TNT. */
   blast(x: number, y: number, z: number, debris: number[], power = 1): void {
