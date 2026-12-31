@@ -2,7 +2,9 @@ import type { Kind } from './terrain';
 import type { SavedCar } from './trains';
 import { chunkKey } from './world';
 
-export interface SavedPlayer { x: number; y: number; z: number; yaw: number; pitch: number; flying: boolean; slot: number }
+export interface SavedPlayer { x: number; y: number; z: number; yaw: number; pitch: number; flying: boolean; slot: number;
+  /** Blocs de la barre. Absent avant la 0.7 : `slot` désigne alors une case de OLD_BAR. */
+  bar?: number[] }
 /** Fiche d'un monde. Les blocs modifiés sont rangés à part, morceau par morceau. */
 export interface WorldRow {
   id: string; name: string; seed: number; player: SavedPlayer | null; trains: SavedCar[][];

@@ -6,17 +6,31 @@ export const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, COBBLE = 4, SAND = 5, SNOW
   /** Rails : dix formes à la suite (voir rails.ts), de 23 à 32. */
   RAIL = 23,
   /** Objets de la barre qui ne sont pas des blocs : ils ne vont jamais dans la grille. */
-  TRAIN = 33, WAGON = 34;
+  TRAIN = 33, WAGON = 34,
+  /** Blocs de couleur : douze teintes à la suite pour chaque matière, dans l'ordre de HUES (35 à 70). */
+  WOOL = 35, CONCRETE = 47, STAINED = 59;
 
-/** Couches de la texture (voir textures.ts). */
+/** Les douze teintes : nom, accord au masculin et au féminin, couleur. L'ordre est enregistré dans les sauvegardes. */
+export const HUES: { m: string; f: string; color: number }[] = [
+  { m: 'blanc', f: 'blanche', color: 0xeeece4 }, { m: 'gris', f: 'grise', color: 0x8b9097 },
+  { m: 'noir', f: 'noire', color: 0x2b2a31 }, { m: 'marron', f: 'marron', color: 0x7b4d30 },
+  { m: 'rouge', f: 'rouge', color: 0xc23a36 }, { m: 'orange', f: 'orange', color: 0xee8130 },
+  { m: 'jaune', f: 'jaune', color: 0xf4c93c }, { m: 'vert', f: 'verte', color: 0x4f9d45 },
+  { m: 'turquoise', f: 'turquoise', color: 0x2fb0a8 }, { m: 'bleu', f: 'bleue', color: 0x3a62bd },
+  { m: 'violet', f: 'violette', color: 0x8549ae }, { m: 'rose', f: 'rose', color: 0xef8fb2 },
+];
+
+/** Couches de la texture (voir textures.ts), 64 au plus. Elles ne sont pas enregistrées : on peut les renuméroter. */
 export const T = {
   grassTop: 0, grassSide: 1, dirt: 2, stone: 3, cobble: 4, sand: 5, snow: 6, logSide: 7, logTop: 8,
   planks: 9, leaves: 10, bricks: 11, glass: 12, lantern: 13, water: 14, bedrock: 15, tntSide: 16, tntTop: 17,
   railStraight: 18, railCurve: 19, railMetal: 20,
+  /** Douze couches chacune, dans l'ordre de HUES. */
+  wool: 21, concrete: 33, stained: 45,
 } as const;
-export const LAYERS = 21;
+export const LAYERS = 57;
 
-export type Pass = 'opaque' | 'cutout' | 'water';
+export type Pass = 'opaque' | 'cutout' | 'glass' | 'water';
 export interface BlockDef {
   name: string; top: number; side: number; bottom: number; pass: Pass;
   /** Arrête les déplacements du joueur. */
@@ -51,9 +65,35 @@ const rail: BlockDef = { ...def('Rail', T.railStraight, T.railMetal, T.railMetal
 for (let i = 0; i < 10; i++) BLOCKS[RAIL + i] = rail;
 BLOCKS[TRAIN] = { ...def('Locomotive', 0, 0, 0, 0x2c5f8a), solid: false, opaque: false };
 BLOCKS[WAGON] = { ...def('Wagon', 0, 0, 0, 0xb67a4c), solid: false, opaque: false };
+HUES.forEach(({ m, f, color }, i) => {
+  const all = (name: string, layer: number, pass?: Pass) => def(name, layer + i, layer + i, layer + i, color, pass);
+  BLOCKS[WOOL + i] = all(`Laine ${f}`, T.wool);
+  BLOCKS[CONCRETE + i] = all(`Béton ${m}`, T.concrete);
+  BLOCKS[STAINED + i] = all(`Verre ${m}`, T.stained, 'glass');
+});
 
-/** Blocs proposés au joueur, dans l'ordre de la barre. */
-export const PALETTE = [GRASS, DIRT, STONE, COBBLE, SAND, SNOW, LOG, PLANKS, LEAVES, BRICKS, GLASS, LANTERN, WATER, TNT, RAIL, TRAIN, WAGON];
+/** Matière à choisir avant sa variante. `short` : nom de chaque variante sous sa case. */
+export interface Family { name: string; ids: number[]; short: string[] }
+/** Onglet de la bibliothèque : des blocs simples, puis des familles s'il y en a. */
+export interface Tab { name: string; ids: number[]; families?: Family[] }
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+const hues = (name: string, first: number, g: 'm' | 'f'): Family => ({ name, ids: HUES.map((_, i) => first + i), short: HUES.map(h => cap(h[g])) });
+/** Bibliothèque de blocs. Pour proposer un nouveau bloc au joueur, il suffit d'ajouter son identifiant ici. */
+export const LIBRARY: Tab[] = [
+  { name: 'Nature', ids: [GRASS, DIRT, STONE, SAND, SNOW, LOG, LEAVES, WATER] },
+  { name: 'Construction', ids: [COBBLE, PLANKS, BRICKS, GLASS] },
+  { name: 'Couleurs', ids: [], families: [hues('Laine', WOOL, 'f'), hues('Béton', CONCRETE, 'm'), hues('Verre coloré', STAINED, 'm')] },
+  { name: 'Objets', ids: [LANTERN, TNT, RAIL, TRAIN, WAGON] },
+];
+/** Tout ce que le joueur peut mettre dans sa barre. */
+export const OFFERED = new Set(LIBRARY.flatMap(t => [...t.ids, ...(t.families ?? []).flatMap(f => f.ids)]));
+/** Barre d'un nouveau monde. Sa longueur est celle de toutes les barres. */
+export const BAR = [GRASS, STONE, PLANKS, BRICKS, GLASS, LOG, LANTERN, WATER, RAIL];
+/** Ordre de l'ancienne barre (jusqu'à la 0.6), pour retrouver le bloc que le joueur tenait. */
+export const OLD_BAR = [GRASS, DIRT, STONE, COBBLE, SAND, SNOW, LOG, PLANKS, LEAVES, BRICKS, GLASS, LANTERN, WATER, TNT, RAIL, TRAIN, WAGON];
+
+/** Objets qui ne vont jamais dans la grille. */
+export const IS_ITEM = Uint8Array.from(BLOCKS, (_, i) => (i === TRAIN || i === WAGON ? 1 : 0));
 
 export const IS_OPAQUE = Uint8Array.from(BLOCKS, b => (b.opaque ? 1 : 0));
 export const IS_SOLID = Uint8Array.from(BLOCKS, b => (b.solid ? 1 : 0));

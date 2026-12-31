@@ -6,6 +6,7 @@ export interface Actions {
   act(kind: 'break' | 'place' | 'pick' | 'light', at: { x: number; y: number } | null): void;
   toggleFly(): void;
   changeView(): void;
+  library(): void;
   /** Rapproche (> 1) ou éloigne (< 1) la vue. */
   zoom(ratio: number): void;
   slot(n: number): void;
@@ -84,7 +85,7 @@ export class Input {
 
   private keyboard(): void {
     // event.code désigne la position de la touche : ZQSD sur AZERTY, WASD sur QWERTY.
-    const row = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0', 'Minus', 'Equal'];
+    const row = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9'];
     addEventListener('keydown', e => {
       if (!this.active || e.ctrlKey || e.metaKey) return;
       if (e.code === 'Escape' || e.code === 'KeyP') { this.on.pause(); return; }
@@ -92,6 +93,7 @@ export class Input {
       if (e.repeat) return;
       this.keys.add(e.code);
       if (e.code === 'KeyE') this.on.act('light', this.dragLook ? this.cursor : null);
+      if (e.code === 'KeyB') { this.on.library(); return; }
       if (e.code === 'KeyV') this.on.changeView();
       if (e.code === 'KeyF') this.on.toggleFly();
       if (e.code === 'Space') { const t = performance.now(); if (t - this.lastSpace < 280) { this.on.toggleFly(); this.lastSpace = 0; } else this.lastSpace = t; }

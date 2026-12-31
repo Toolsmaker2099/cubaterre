@@ -1,4 +1,4 @@
-import { AIR, BEDROCK, BLOCKS, CASTS_SHADE, IS_RAIL, IS_SOLID, LANTERN, RAIL, TRAIN, WATER } from './blocks';
+import { AIR, BEDROCK, BLOCKS, CASTS_SHADE, IS_ITEM, IS_RAIL, IS_SOLID, LANTERN, RAIL, WATER } from './blocks';
 import { CS, H, idx, Terrain, type Kind } from './terrain';
 
 /** Une modification de bloc. C'est l'unité qui sera échangée sur le réseau quand le multijoueur arrivera. */
@@ -36,7 +36,7 @@ export class World {
    */
   apply(edit: BlockEdit, origin: EditOrigin = 'local'): boolean {
     const { x, y, z, id } = edit;
-    if (y < 1 || y >= H || !BLOCKS[id] || id >= TRAIN) return false;
+    if (y < 1 || y >= H || !BLOCKS[id] || IS_ITEM[id]) return false;
     const before = this.get(x, y, z);
     if (before === id || before === BEDROCK) return false;
     const key = chunkKey(x >> 4, z >> 4), i = idx(mod(x), y, mod(z));
