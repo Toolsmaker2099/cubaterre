@@ -32,7 +32,7 @@ export class Avatar {
   private held: THREE.Mesh;
   private phase = 0; private turn = 0; private swingT = 0; private air = 0; private fly = 0; private started = false;
 
-  constructor(private blockMat: THREE.Material) {
+  constructor() {
     const part = (x: number, y: number, z: number) => {
       const m = new THREE.Mesh(new THREE.BufferGeometry(), this.mat); m.position.set(x, y, z); this.body.add(m); return m;
     };
@@ -40,7 +40,7 @@ export class Avatar {
     this.armL = part(-0.3, 1.02, 0); this.armR = part(0.3, 1.02, 0);
     this.legL = part(-0.115, 0.56, 0); this.legR = part(0.115, 0.56, 0);
     this.dress(PRESETS[0].look);
-    this.held = new THREE.Mesh(undefined, blockMat);
+    this.held = new THREE.Mesh(undefined, this.mat);
     this.held.position.set(0, -0.5, -0.17); this.armR.add(this.held);
     this.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.36, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x0c1a24, transparent: true, opacity: 0.35, depthWrite: false }));
     this.root.add(this.body);
@@ -54,8 +54,8 @@ export class Avatar {
     set(p.torso, this.torso); set(p.head, this.head); set(p.tail, this.tail); set(p.cape, this.cape);
     set(p.arm, this.armL, this.armR); set(p.leg, this.legL, this.legR);
   }
-  /** `model` : objet coloré plutôt qu'un bloc texturé. */
-  hold(g: THREE.BufferGeometry, model = false): void { this.held.geometry = g; this.held.material = model ? this.mat : this.blockMat; }
+  /** Sans matière, c'est un objet coloré plutôt qu'un bloc texturé. */
+  hold(g: THREE.BufferGeometry, mat: THREE.Material | null): void { this.held.geometry = g; this.held.material = mat ?? this.mat; }
   swing(): void { this.swingT = 1; }
 
   update(dt: number, p: Pose, light: THREE.Color, floor: number | null): void {

@@ -1,8 +1,9 @@
 import './fonts.css';
 import './style.css';
 import * as THREE from 'three';
-import { AIR, BEDROCK, BLOCKS, IS_RAIL, IS_SOLID, PALETTE, RAIL, TNT, TRAIN, WAGON, WATER } from './blocks';
+import { AIR, BEDROCK, BLOCKS, IS_RAIL, IS_SOLID, RAIL, TNT, TRAIN, WAGON, WATER } from './blocks';
 import { Fluid } from './fluid';
+import { Hotbar } from './hotbar';
 import { Input } from './input';
 import { EYE, Player } from './player';
 import { keepStorage, setupPwa } from './pwa';
@@ -12,10 +13,8 @@ import { CharacterScreen } from './character';
 import { Cloud } from './cloud';
 import { loadPrefs, local, savePrefs, Store, toEdits, type SavedPlayer } from './storage';
 import { CS, H, type Kind } from './terrain';
-import { blockIcon } from './textures';
 import { Explosives } from './tnt';
 import { isCar, Trains, wrapAngle, type Car } from './trains';
-import { carIcon } from './trainview';
 import { WorldView, type Eyes, type TimeOfDay } from './view';
 import { chunkKey, World } from './world';
 import { WorldsMenu } from './worldsmenu';
@@ -44,12 +43,12 @@ async function boot(): Promise<void> {
   let world = new World(current.seed, saved ? toEdits(saved.chunks) : undefined, current.kind);
   let hasGame = !!saved?.row.player;
   const player = new Player(world);
-  let slot = saved?.row.player?.slot ?? 0, playing = false, ready = false, waiting = '', target: { block: ReturnType<World['raycast']>; car: Car | null } = { block: null, car: null };
+  let playing = false, ready = false, waiting = '', target: { block: ReturnType<World['raycast']>; car: Car | null } = { block: null, car: null };
 
   // ---- Sauvegarde automatique ----
   const dirty = new Set<number>();
   let timer = 0, lastSaved = '', trainsEdited = false;
-  const snapshot = (): SavedPlayer => ({ x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch, flying: player.flying, slot });
+  const snapshot = (): SavedPlayer => ({ x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch, flying: player.flying, slot: hotbar.slot, bar: [...hotbar.ids] });
   const signature = () => JSON.stringify([snapshot(), trains.save()]);
   const save = async () => {
     clearTimeout(timer); timer = 0;
@@ -111,7 +110,7 @@ async function boot(): Promise<void> {
   const settle = (o: Opened | null) => {
     enter(world);
     if (o) trains.load(o.row.trains);
-    if (o?.row.player) { const { slot: _s, ...p } = o.row.player; Object.assign(player, { vx: 0, vy: 0, vz: 0 }, p); } else spawn();
+    if (o?.row.player) { const { slot: _s, bar: _b, ...p } = o.row.player; Object.assign(player, { vx: 0, vy: 0, vz: 0 }, p); } else spawn();
   };
   settle(saved);
   /** Change de monde. L'ancien doit déjà être enregistré. Sans `o`, crée un monde neuf. */
@@ -121,7 +120,7 @@ async function boot(): Promise<void> {
     hasGame = !!o?.row.player;
     world = new World(current.seed, o ? toEdits(o.chunks) : undefined, current.kind);
     if (o) local.set('monde', current.id);
-    settle(o); select(o?.row.player?.slot ?? 0); refreshMenu(); void worlds.refresh();
+    settle(o); hotbar.load(o?.row.player); refreshMenu(); void worlds.refresh();
   };
   const openLatest = async () => { local.set('monde', null); show(await newest()); };
 
@@ -206,10 +205,10 @@ async function boot(): Promise<void> {
         spent = false;
       }
       if (kind === 'light' && ride) { leave(); return; }
-      const held = PALETTE[slot], { block: hit, car } = aim(at, kind === 'break' && held === WATER);
+      const held = hotbar.held, { block: hit, car } = aim(at, kind === 'break' && held === WATER);
       if (car) {
         if (kind === 'break') { const p = trains.pose(car); trains.remove(car); view.burst(p.x - 0.5, p.y, p.z - 0.5, BLOCKS[car.kind].color); thud('break'); }
-        else if (kind === 'pick') select(PALETTE.indexOf(car.kind));
+        else if (kind === 'pick') hotbar.take(car.kind);
         else if (kind === 'place' && isCar(held)) { spent = true; if (trains.append(held, car)) thud('place'); else toast('Pas assez de voie pour accrocher une voiture de plus.'); }
         else { spent = true; board(car); }
         hasEdit();
@@ -217,7 +216,7 @@ async function boot(): Promise<void> {
       }
       if (!hit) return;
       if (kind === 'light' || (kind === 'place' && hit.id === TNT && held !== TNT)) { if (hit.id === TNT) { tnt.light(hit.x, hit.y, hit.z); thud('place'); } return; }
-      if (kind === 'pick') { const n = PALETTE.indexOf(IS_RAIL[hit.id] ? RAIL : hit.id); if (n >= 0) select(n); return; }
+      if (kind === 'pick') { hotbar.take(IS_RAIL[hit.id] ? RAIL : hit.id); return; }
       if (kind === 'break') {
         if (hit.id === BEDROCK) { toast('Le socle ne se casse pas.'); return; }
         if (world.apply({ x: hit.x, y: hit.y, z: hit.z, id: AIR })) { view.burst(hit.x, hit.y, hit.z, BLOCKS[hit.id].color); thud('break'); }
@@ -249,8 +248,9 @@ async function boot(): Promise<void> {
       toast({ dos: 'Vue de derrière', face: 'Vue de face', yeux: 'Vue par ses yeux' }[prefs.eyes]);
     },
     zoom: k => { if (playing) zoomBy(k); },
-    slot: n => { if (n < PALETTE.length) select(n); },
-    slotBy: d => select((slot + d + PALETTE.length) % PALETTE.length),
+    library: () => hotbar.toggle(true),
+    slot: n => hotbar.select(n),
+    slotBy: d => hotbar.select(hotbar.slot + d),
     pause: () => pause(),
     dragMode: () => toast('Glisse la souris pour regarder. Clique sur un bloc pour casser, clic droit pour poser.'),
   });
@@ -258,15 +258,7 @@ async function boot(): Promise<void> {
   document.body.classList.toggle('touch', input.touch);
 
   // ---- Barre de blocs ----
-  const bar = $('bar'), label = $('label');
-  let labelTimer = 0, toastTimer = 0;
-  const cells = PALETTE.map((id, n) => {
-    const b = document.createElement('button');
-    b.type = 'button'; b.setAttribute('aria-label', BLOCKS[id].name); b.append(isCar(id) ? carIcon(id) : blockIcon(id));
-    b.addEventListener('pointerdown', e => { e.preventDefault(); select(n); });
-    bar.append(b); return b;
-  });
-  bar.style.setProperty('--n', String(PALETTE.length));
+  let toastTimer = 0;
   const told = new Set<number>();
   const tips: Record<number, () => string> = {
     [WATER]: () => "L'eau s'écoule toute seule. Pour la retirer, casse le bloc où tu l'as posée en gardant l'eau en main.",
@@ -277,17 +269,17 @@ async function boot(): Promise<void> {
   };
   /** Explique une seule fois par partie les blocs qui ont un usage particulier. */
   const explain = (id: number) => {
-    if (!playing || told.has(id) || !(id in tips)) return;
+    if (!playing || hotbar.open || told.has(id) || !(id in tips)) return;
     told.add(id);
     toast(tips[id]());
   };
-  function select(n: number): void {
-    slot = n; view.hold(PALETTE[n]); explain(PALETTE[n]);
-    cells.forEach((c, i) => c.setAttribute('aria-pressed', String(i === n)));
-    label.textContent = BLOCKS[PALETTE[n]].name; label.classList.add('show');
-    clearTimeout(labelTimer); labelTimer = setTimeout(() => label.classList.remove('show'), 1400);
-  }
-  select(slot < PALETTE.length ? slot : 0);
+  const hotbar: Hotbar = new Hotbar({
+    chosen: id => { view.hold(id); explain(id); },
+    /** Le jeu continue derrière la bibliothèque, mais ne reçoit plus les commandes. */
+    opened: open => { if (open) { input.stop(); local.set('blocs-vus', '1'); $('toast').classList.remove('show'); } else if (playing) { input.start(); explain(hotbar.held); } },
+    allowed: () => playing,
+  });
+  hotbar.load(saved?.row.player);
 
   // ---- Menu ----
   function toast(t: string): void { const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => e.classList.remove('show'), 1800 + t.length * 38); }
@@ -295,13 +287,14 @@ async function boot(): Promise<void> {
   const refreshMenu = () => { play.textContent = hasGame ? 'Reprendre' : 'Jouer'; };
   function pause(): void {
     if (!playing) return;
-    playing = false; input.stop(); document.body.classList.remove('playing'); refreshMenu();
+    playing = false; hotbar.toggle(false); input.stop(); document.body.classList.remove('playing'); refreshMenu();
     void save().then(() => { void worlds.refresh(); cloud.push(); });
   }
   play.addEventListener('click', () => {
     if (!ready) return;
     unlockSound(); keepStorage(); hasGame = true; playing = true; document.body.classList.add('playing'); play.blur(); input.start();
     if (input.touch) player.autoJump = true;
+    if (!local.get('blocs-vus')) toast(input.touch ? 'Nouveau : touche Blocs, au bout de la barre, pour choisir parmi tous les blocs et les couleurs.' : 'Nouveau : appuie sur B pour choisir parmi tous les blocs et les couleurs.');
     if (!store.available) toast("Ce navigateur bloque la sauvegarde : tes constructions seront perdues à la fermeture.");
   });
 
@@ -387,7 +380,7 @@ async function boot(): Promise<void> {
       steam(); fluid.update(dt); tnt.update(dt); placeCamera();
       shake = Math.max(0, shake - dt * 2);
       if (shake) { view.camera.rotation.x += Math.sin(now / 17) * shake * 0.03; view.camera.rotation.z = Math.sin(now / 23) * shake * 0.03; }
-      target = input.dragLook && !input.touch ? { block: null, car: null } : aim(null, PALETTE[slot] === WATER);
+      target = input.dragLook && !input.touch ? { block: null, car: null } : aim(null, hotbar.held === WATER);
       drift = 0;
       if (raw < 0.5) { slow.t += raw; slow.n++; }
       if (slow.t > 4) {
@@ -414,6 +407,6 @@ async function boot(): Promise<void> {
     view.render(dt, playing && player.submerged(eye.y, eye.x, eye.z));
   };
   requestAnimationFrame(frame);
-  Object.assign(window, { cubaterre: { get fluid() { return fluid; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0) => placeRail(world, x, y, z, yaw), player, view, input, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
+  Object.assign(window, { cubaterre: { hotbar, get fluid() { return fluid; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0) => placeRail(world, x, y, z, yaw), player, view, input, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
 }
 void boot();

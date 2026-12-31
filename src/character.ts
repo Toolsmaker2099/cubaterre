@@ -15,7 +15,7 @@ class Preview {
   private cam = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
   private stage = new THREE.Scene(); private booth = new THREE.Scene();
   private mat = new THREE.MeshBasicMaterial({ vertexColors: true });
-  private avatar = new Avatar(this.mat); private model = new Avatar(this.mat);
+  private avatar = new Avatar(); private model = new Avatar();
   private shot = new THREE.WebGLRenderTarget(THUMB, THUMB, { samples: 4 }); private pixels = new Uint8Array(THUMB * THUMB * 4);
   private yaw = Math.PI + 0.45; private hold = 0; private goal: number | null = null; private raf = 0; private last = performance.now();
   private calm = matchMedia('(prefers-reduced-motion: reduce)').matches;

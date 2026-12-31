@@ -29,7 +29,7 @@ class Buf {
     }
   }
 }
-const bufs: Record<Pass, Buf> = { opaque: new Buf(), cutout: new Buf(), water: new Buf() };
+const bufs: Record<Pass, Buf> = { opaque: new Buf(), cutout: new Buf(), glass: new Buf(), water: new Buf() };
 
 /** Construit la géométrie d'un morceau. Les huit voisins doivent déjà être générés. */
 export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeometry | null> {
@@ -165,5 +165,5 @@ export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeom
     g.boundingSphere = sphere;
     return g;
   };
-  return { opaque: make(bufs.opaque), cutout: make(bufs.cutout), water: make(bufs.water) };
+  return { opaque: make(bufs.opaque), cutout: make(bufs.cutout), glass: make(bufs.glass), water: make(bufs.water) };
 }
