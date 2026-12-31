@@ -3,6 +3,7 @@ import { GRASS, LEAVES, SAND, SNOW, STONE, WATER } from './blocks';
 import type { Store, WorldRow } from './storage';
 import { partyReady, pseudo, readParty } from './party';
 import { linkLabel, sendLink } from './partypanel';
+import { canScan, scanQr, showQr } from './qr';
 import { NAME_LONG } from './rules';
 import { KINDS, readNumber, worldNumber, type Kind } from './terrain';
 import { blockIcon } from './textures';
@@ -58,7 +59,7 @@ export class WorldsMenu {
     const typing = document.activeElement instanceof HTMLInputElement ? document.activeElement.closest('.ask')?.parentElement : null;
     if (!typing || !this.list.contains(typing)) this.list.replaceChildren(...rows.map(r => this.row(r)));
     // Le formulaire de création garde ses choix tant qu'il est ouvert.
-    if (!['create', 'enter'].includes(this.asking?.what ?? '') || !this.maker.querySelector('form')) this.maker.replaceChildren(...(this.asking?.what === 'enter' ? [this.enter()] : [this.create(rows), ...(partyReady && this.asking?.what !== 'create' ? [button('Rejoindre une partie', () => this.ask({ what: 'enter' }), 'wide')] : [])]));
+    if (!['create', 'enter'].includes(this.asking?.what ?? '') || !this.maker.querySelector('form')) this.maker.replaceChildren(...(this.asking?.what === 'enter' ? [this.enter()] : [this.create(rows), ...(partyReady && this.asking?.what !== 'create' ? [button('Rejoindre une partie', () => this.ask({ what: 'enter' }), 'wide'), ...(canScan() ? [button('Scanner un QR code', () => void this.scan(), 'wide')] : [])] : [])]));
     if (typing !== this.online) this.online.replaceChildren(...this.cloudPart());
   }
   private ask(a: WorldsMenu['asking']): void {
@@ -92,6 +93,10 @@ export class WorldsMenu {
       li.append(open, icon(`Renommer ${r.name}`, PEN, () => this.ask({ what: 'rename', id: r.id })), icon(`Supprimer ${r.name}`, BIN, () => this.ask({ what: 'remove', id: r.id })));
       if (on && !r.room?.guest) li.append(this.number(worldNumber(r.seed, r.kind)));
       if (on && partyReady && !r.room?.guest) li.append(this.together(r));
+      if (r.room?.guest) {
+        const { code } = r.room, send = button(linkLabel(), () => void sendLink(send, code));
+        li.append(el('div', { className: 'together-card' }, el('p', {}, 'Code de la partie : ', el('b', {}, code)), button('QR code', () => showQr(code)), send));
+      }
     }
     return li;
   }
@@ -113,7 +118,7 @@ export class WorldsMenu {
       f.append(stop, button('Annuler', () => this.ask(null))); box.append(f);
     } else if (r.room) {
       const { code } = r.room, send = button(linkLabel(), () => void sendLink(send, code), 'play-with');
-      box.append(el('p', {}, 'Ouvert à plusieurs. Code : ', el('b', {}, code)), send, button('Arrêter la partie', () => this.ask({ what: 'unshare' })));
+      box.append(el('p', {}, 'Ouvert à plusieurs. Code : ', el('b', {}, code)), send, button('QR code', () => showQr(code)), button('Arrêter la partie', () => this.ask({ what: 'unshare' })));
     } else box.append(button('Jouer à plusieurs dans ce monde', () => this.ask({ what: 'share' }), 'play-with'));
     return box;
   }
@@ -130,6 +135,14 @@ export class WorldsMenu {
   }
   /** Formulaire pour rejoindre une partie, rempli d'avance si on arrive par un lien. */
   invite(code: string): void { this.invited = code; this.ask({ what: 'enter' }); }
+  /** Scanne une partie et y entre tout de suite si le pseudo est déjà connu. */
+  private async scan(): Promise<void> {
+    const code = await scanQr();
+    if (!code) return;
+    this.invited = code; this.asking = null; this.maker.replaceChildren(); this.asking = { what: 'enter' }; this.error = '';
+    await this.refresh();
+    if (pseudo.get()) this.maker.querySelector('form')?.requestSubmit(); else this.maker.querySelector<HTMLInputElement>('#pseudo')?.focus();
+  }
   private invited = '';
   private enter(): HTMLElement {
     const code = el('input', { type: 'text', maxLength: 120, autocomplete: 'off', spellcheck: false, placeholder: 'XXXX-XXXX', id: 'party-in-code', value: this.invited, required: true }), bad = el('p', { className: 'bad' });
