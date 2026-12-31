@@ -15,7 +15,11 @@ export class Fluid {
   private queue = new Map<string, [number, number, number, Step | null]>();
   private wait = 0;
   constructor(private world: World) {
-    world.onEdit(e => this.wake(e.x, e.y, e.z));
+    world.onEdit((e, before) => {
+      // À sec, rien à recalculer : une grosse explosion, ou son annulation, change des milliers de blocs d'un coup.
+      if (!IS_WATER[e.id] && !IS_WATER[before] && !this.wet(e.x, e.y, e.z)) return;
+      this.wake(e.x, e.y, e.z);
+    });
     // Reprend un écoulement interrompu par la fermeture du jeu ou l'éloignement du joueur.
     world.onLoad(c => world.edits.get(chunkKey(c.cx, c.cz))?.forEach((id, i) => {
       if (IS_WATER[id]) this.wake(c.cx * CS + (i % CS), Math.floor(i / (CS * CS)), c.cz * CS + (Math.floor(i / CS) % CS));
@@ -24,6 +28,11 @@ export class Fluid {
   get pending(): number { return this.queue.size; }
 
   private add(x: number, y: number, z: number): void { if (y > 0 && y < H) this.queue.set(`${x},${y},${z}`, [x, y, z, this.world.history.step]); }
+  /** De l'eau peut-elle réagir à un changement ici ? */
+  private wet(x: number, y: number, z: number): boolean {
+    const w = this.world;
+    return !!(IS_WATER[w.get(x, y + 1, z)] || IS_WATER[w.get(x, y - 1, z)]) || SIDES.some(([a, b]) => IS_WATER[w.get(x + a, y, z + b)] || IS_WATER[w.get(x + a, y + 1, z + b)]);
+  }
   private wake(x: number, y: number, z: number): void {
     this.add(x, y, z); this.add(x, y - 1, z); this.add(x, y + 1, z);
     for (const [a, b] of SIDES) this.add(x + a, y, z + b);

@@ -42,7 +42,7 @@ button { cursor: pointer; border: 0; touch-action: manipulation; }
 #b-fire { visibility: hidden; background: #ffd257 !important; color: #3a2200; }
 .can-use #b-fire { visibility: visible; }
 #hint { position: absolute; left: 50%; top: calc(50% + 26px); translate: -50%; padding: 4px 12px; border-radius: 10px; background: var(--glass); display: none; }
-.can-use:not(.touch):not(.riding) #hint { display: block; }
+.can-use:not(.touch):not(.riding) #hint, .info #hint { display: block; width: max-content; max-width: 80vw; text-align: center; }
 #b-up { grid-column: 2; }
 #b-down { grid-column: 2; visibility: hidden; }
 .flying #b-down { visibility: visible; }
