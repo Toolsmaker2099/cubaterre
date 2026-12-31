@@ -128,7 +128,7 @@ export class WorldView {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(72, 1, 0.08, 1000);
   readonly renderer: THREE.WebGLRenderer;
-  private mats: Record<Pass, THREE.ShaderMaterial>;
+  readonly mats: Record<Pass, THREE.ShaderMaterial>;
   private shared: Record<string, THREE.IUniform>;
   private views = new Map<number, View>();
   private ring: [number, number][] = [];
@@ -438,6 +438,24 @@ export class WorldView {
       m.position.set(c.x, c.y, c.z); m.scale.setScalar(1 + Math.max(0, 0.3 - c.fuse) * 0.5);
       m.children[0].visible = Math.sin(14 / (c.fuse + 0.35)) > 0.2;
     });
+  }
+
+  // ---- Carte (voir map.ts) : même scène, autre caméra ----
+  private before: TimeOfDay = 'jour';
+  /** La carte est toujours en plein jour, pour rester lisible. */
+  mapMode(on: boolean): void {
+    if (on) { this.before = this.time; this.setTime('jour'); this.outline.visible = this.range.visible = false; this.avatar.root.visible = true; this.avatar.shadow.visible = false; }
+    else { this.setTime(this.before); this.views.forEach(v => v.meshes.forEach(m => { m.visible = true; })); }
+    this.sky.visible = this.bits.m.visible = !on;
+    this.scene.background = on ? TIMES.jour.horizon : null;
+  }
+  /** Morceaux déjà dessinés pour le jeu : la carte les reprend tels quels. */
+  drawn(key: number): boolean { return this.views.has(key); }
+  showOnly(keys: Set<number>): void { this.views.forEach((v, k) => v.meshes.forEach(m => { m.visible = keys.has(k); })); }
+  renderMap(camera: THREE.Camera): void {
+    const s = this.shared;
+    s.uPlain.value = 0; s.uFog.value.copy(TIMES.jour.horizon); s.uFogRange.value.set(1e6, 2e6);
+    this.renderer.render(this.scene, camera);
   }
 
   render(dt: number, underwater: boolean): void {

@@ -51,6 +51,12 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 - Flammes : `glow: 2` sur une boîte, animée par le shader, donc sans calcul à chaque image. Fumée : douze feux au plus à la fois. Le feu ne brûle rien.
 - Panneaux : le texte est dans `World.signs`, changé seulement par `World.write()`, et sauvegardé dans la fiche du monde (`signs`). `src/signview.ts` n'affiche que les 32 plus proches.
 
+## Carte en relief
+- `src/map.ts` : même scène et même moteur que le jeu, avec une autre caméra (`WorldView.mapMode`, `renderMap`). Le monde est en pause pendant qu'elle est ouverte, et l'image n'est redessinée que si quelque chose change.
+- Un disque autour du point regardé, en carrés de plus en plus grands avec la distance. Près de la caméra : les morceaux du jeu, et ceux où le joueur a construit, faits par `meshChunk`. Plus loin : hauteur et couleur du dessus (`BLOCKS[id].color` ou moyenne de la texture), donc un nouveau bloc n'a rien à prévoir.
+- La carte travaille sur sa propre copie de `World`, qui partage `edits` sans jamais les modifier.
+- Les arbres lointains viennent des règles de `Terrain` (`sprouts`, `trunk`, `wooded`), les mêmes que `generate()`.
+
 ## Sauvegarde en ligne
 - `src/cloud.ts` rapproche les mondes de l'appareil et leur copie dans le Worker Cloudflare « sauvegarde », partagé avec d'autres applis. Son adresse publique est dans `.env` ; vide, la fonction est masquée. Aucun secret dans ce dépôt.
 - Le joueur a un code (16 caractères, tiré au hasard). Sous ce code : le sommaire de ses mondes. Chaque monde est rangé sous un code calculé à partir du premier.

@@ -26,6 +26,11 @@ button { cursor: pointer; border: 0; touch-action: manipulation; }
 .touch .pad { display: grid; pointer-events: auto; touch-action: none; }
 #b-pause { position: absolute; right: calc(10px + var(--r)); top: calc(10px + var(--t)); width: 46px; height: 46px; border-radius: 14px; background: var(--glass); display: grid; place-items: center; pointer-events: auto; }
 #b-view { position: absolute; right: calc(10px + var(--r)); top: calc(64px + var(--t)); width: 46px; height: 46px; border-radius: 14px; background: var(--glass); display: grid; place-items: center; pointer-events: auto; }
+/* Carte : sous les deux autres boutons sur un écran étroit, sinon seule en haut à gauche. */
+#b-map { position: absolute; left: calc(10px + var(--l)); top: calc(10px + var(--t)); width: 46px; height: 46px; padding: 0; border-radius: 14px; background: var(--glass); display: grid; place-items: center; pointer-events: auto; }
+@media (max-width: 660px) { #b-map { left: auto; right: calc(10px + var(--r)); top: calc(118px + var(--t)); } }
+@media (max-width: 660px) and (max-height: 480px) { #b-map { right: calc(64px + var(--r)); top: calc(10px + var(--t)); } }
+.library #b-map, .writing #b-map { display: none; }
 .front #cross { display: none; }
 #stick { position: absolute; left: calc(20px + var(--l)); bottom: calc(22px + var(--b)); width: 132px; height: 132px; border-radius: 50%; place-items: center; background: var(--glass); border: 2px solid rgb(255 253 244 / .35); }
 #knob { width: 58px; height: 58px; border-radius: 50%; background: var(--paper); opacity: .92; }
@@ -92,6 +97,21 @@ button { cursor: pointer; border: 0; touch-action: manipulation; }
 #sign #sign-ok { background: var(--sun); color: #2b1206; }
 #sleep { position: absolute; inset: 0; background: #060a1c; opacity: 0; }
 .writing .pad, .writing #cross, .writing #hint, .writing #label, .writing #b-view, .writing #b-pause, .writing #bar, .asleep .pad, .asleep #cross, .asleep #hint { display: none; }
+
+#map { position: fixed; inset: 0; touch-action: none; cursor: grab; }
+#map:active { cursor: grabbing; }
+.mapping #hud { visibility: hidden; }
+#map button { position: absolute; padding: 0; background: var(--paper); color: var(--ink); display: grid; place-items: center; box-shadow: 0 3px 12px rgb(10 30 50 / .25); }
+#map #map-close { right: calc(12px + var(--r)); top: calc(12px + var(--t)); width: 50px; height: 50px; border-radius: 16px; }
+#map #map-north { left: calc(12px + var(--l)); top: calc(12px + var(--t)); width: 50px; height: 50px; border-radius: 50%; }
+#map-needle { display: grid; justify-items: center; font-size: 15px; line-height: 1; }
+#map-needle b { font-weight: 900; }
+#map-needle i { order: -1; border: 6px solid transparent; border-top: 0; border-bottom: 10px solid var(--sun); margin-bottom: 2px; }
+#map-needle::after { content: ''; height: 8px; }
+#map-zoom { position: absolute; right: calc(12px + var(--r)); bottom: calc(20px + var(--b)); display: grid; gap: 8px; }
+#map #map-zoom button { position: static; width: 50px; height: 50px; border-radius: 16px; }
+#map #map-find { left: 50%; translate: -50%; bottom: calc(20px + var(--b)); height: 50px; padding: 0 22px; border-radius: 16px; font-weight: 800; white-space: nowrap; }
+#map-me { position: absolute; left: 0; top: 0; padding: 3px 12px; border-radius: 10px; background: var(--ink); color: var(--paper); font-weight: 800; white-space: nowrap; pointer-events: none; }
 
 #menu { position: fixed; inset: 0; overflow-y: auto; display: grid; padding: calc(28px + var(--t)) calc(5vw + var(--r)) calc(24px + var(--b)) calc(5vw + var(--l)); touch-action: pan-y;
   background: linear-gradient(90deg, rgb(13 44 72 / .62), rgb(13 44 72 / .12) 60%, rgb(13 44 72 / .3)); }
