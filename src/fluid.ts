@@ -1,3 +1,4 @@
+import type { Step } from './history';
 import { AIR, FLOW, IS_SOLID, IS_WATER, WATER, waterLevel } from './blocks';
 import { CS, H, SEA } from './terrain';
 import { chunkKey, type World } from './world';
@@ -10,7 +11,8 @@ const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
  * et disparaît quand plus rien ne l'alimente. Seules les cases proches d'un changement sont recalculées.
  */
 export class Fluid {
-  private queue = new Map<string, [number, number, number]>();
+  /** Cases à recalculer, avec le coup du joueur qui en est la cause : l'eau s'annule avec lui. */
+  private queue = new Map<string, [number, number, number, Step | null]>();
   private wait = 0;
   constructor(private world: World) {
     world.onEdit(e => this.wake(e.x, e.y, e.z));
@@ -21,7 +23,7 @@ export class Fluid {
   }
   get pending(): number { return this.queue.size; }
 
-  private add(x: number, y: number, z: number): void { if (y > 0 && y < H) this.queue.set(`${x},${y},${z}`, [x, y, z]); }
+  private add(x: number, y: number, z: number): void { if (y > 0 && y < H) this.queue.set(`${x},${y},${z}`, [x, y, z, this.world.history.step]); }
   private wake(x: number, y: number, z: number): void {
     this.add(x, y, z); this.add(x, y - 1, z); this.add(x, y + 1, z);
     for (const [a, b] of SIDES) this.add(x + a, y, z + b);
@@ -32,17 +34,17 @@ export class Fluid {
     if (this.wait < TICK) return;
     this.wait = 0;
     // Tout est calculé avant d'être appliqué, pour que l'eau avance d'une case par pas dans toutes les directions.
-    const changes: [number, number, number, number][] = [];
-    for (const [key, [x, y, z]] of this.queue) {
+    const changes: [number, number, number, number, Step | null][] = [];
+    for (const [key, [x, y, z, step]] of this.queue) {
       if (changes.length >= MAX_PER_TICK) break;
       this.queue.delete(key);
       if (!this.world.chunks.has(chunkKey(x >> 4, z >> 4))) continue;
       const now = this.world.get(x, y, z);
       if (now === WATER || (now !== AIR && !IS_WATER[now])) continue;
       const next = this.wanted(x, y, z);
-      if (next !== now) changes.push([x, y, z, next]);
+      if (next !== now) changes.push([x, y, z, next, step]);
     }
-    for (const [x, y, z, id] of changes) this.world.apply({ x, y, z, id });
+    for (const [x, y, z, id, step] of changes) this.world.history.within(step, () => this.world.apply({ x, y, z, id }));
   }
 
   private wanted(x: number, y: number, z: number): number {

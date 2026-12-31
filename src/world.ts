@@ -1,5 +1,6 @@
 import { AIR, BEDROCK, BLOCKS, CASTS_SHADE, GLOWS, IS_ITEM, IS_RAIL, IS_SHAPED, IS_SOLID, WATER } from './blocks';
 import { DX, DZ, isSwitch, routesOf, signalBoxes } from './rails';
+import { History } from './history';
 import { aimParts, solidParts, type Part } from './shapes';
 import { CS, H, idx, Terrain, type Kind } from './terrain';
 
@@ -24,6 +25,8 @@ export class World {
   readonly chunks = new Map<number, Chunk>();
   /** Ce que les joueurs ont changé par rapport au relief d'origine : seule partie à sauvegarder. */
   readonly edits: Map<number, Map<number, number>>;
+  /** Coups du joueur, pour annuler et rétablir. */
+  readonly history = new History(this);
   private listeners: EditListener[] = [];
   private loaders: ((c: Chunk) => void)[] = [];
 
@@ -47,6 +50,7 @@ export class World {
     m.set(i, id);
     const c = this.chunks.get(key);
     if (c) { c.data[i] = id; this.column(c, i % (CS * CS)); if (GLOWS[id] || GLOWS[before]) this.lamps(c); }
+    if (origin === 'local') this.history.record(x, y, z, before, id);
     for (const fn of this.listeners) fn(edit, before, origin);
     return true;
   }

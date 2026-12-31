@@ -208,7 +208,7 @@ export class Trains {
     const car: Car = { kind, x, y, z, head: head.d, tail: tail.d, s: railLength(shape) / 2, rev: false }, p = this.point(car);
     if (this.cars.some(c => { const q = this.point(c); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 0.7; })) return 'full';
     const c: Convoy = { cars: [car], v: 0 };
-    this.convoys.push(c);
+    this.convoys.push(c); this.note(car, true);
     const coupled = this.coupleBothEnds(c);
     this.occupyAll();
     return coupled ? 'coupled' : 'ok';
@@ -222,12 +222,26 @@ export class Trains {
       const end = atFront ? c.cars[0] : c.cars[c.cars.length - 1], [spot, got] = this.moved(end, atFront ? SPACING : -SPACING);
       if (got < SPACING - 1e-6) continue;
       const car: Car = { ...spot, kind, rev: end.rev && end.kind === kind }, cars = atFront ? [car, ...c.cars] : [...c.cars, car];
-      if (this.layout(cars)) { c.cars = cars; this.occupyAll(); return true; }
+      if (this.layout(cars)) { c.cars = cars; this.note(car, true); this.occupyAll(); return true; }
     }
     return false;
   }
   /** Retire une voiture ; un convoi coupé en son milieu en forme deux. */
-  remove(car: Car): void {
+  remove(car: Car): void { if (this.has(car)) { this.detach(car); this.note(car, false); } }
+  /** Pour l'annulation : une voiture posée se retire, une voiture retirée revient où elle était. */
+  private note(car: Car, added: boolean): void {
+    const out = () => this.detach(car), back = () => this.restore(car);
+    this.world.history.also(added ? { undo: out, redo: back } : { undo: back, redo: out });
+  }
+  private restore(car: Car): void {
+    if (this.has(car) || railAt(this.world, car.x, car.y, car.z) < 0) return;
+    const p = this.point(car);
+    // Un autre train a pris la place entre-temps.
+    if (this.cars.some(c => { const q = this.point(c); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 0.7; })) return;
+    const c: Convoy = { cars: [car], v: 0 };
+    this.convoys.push(c); this.coupleBothEnds(c);
+  }
+  private detach(car: Car): void {
     const c = this.of(car);
     if (!c) return;
     const i = c.cars.indexOf(car), parts = [c.cars.slice(0, i), c.cars.slice(i + 1)].filter(p => p.length);
@@ -240,7 +254,8 @@ export class Trains {
   update(dt: number, rider: Car | null, drive: number, fast: boolean): void {
     for (const car of this.cars) if (this.loaded(car) && railAt(this.world, car.x, car.y, car.z) < 0) {
       const at = { x: car.x + 0.5, y: car.y, z: car.z + 0.5, yaw: 0, pitch: 0 };
-      this.remove(car); this.on.lost(at, car.kind);
+      const h = this.world.history;
+      h.within(h.culprit(car.x, car.y, car.z), () => this.remove(car)); this.on.lost(at, car.kind);
     }
     this.occupyAll();
     for (const c of [...this.convoys]) {

@@ -24,6 +24,11 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 - `src/look.ts` : apparences (personnages tout prêts, coiffures, tenues, accessoires), toutes originales et dessinées en boîtes. `src/character.ts` : écran « Mon personnage ». Le choix est gardé sur l'appareil (`cubaterre.personnage`) et vaut pour tous les mondes.
 - `src/avatar.ts` : corps du personnage et animations ; `WorldView.follow()` gère les trois vues.
 
+## Annuler et rétablir
+- `src/history.ts` : `world.history` garde en mémoire les 100 derniers coups (80 000 cases au plus), jusqu'au changement de monde ou à la fermeture. `World.apply()` y note chaque bloc.
+- Un appel à `act()` = un coup, avec toutes ses suites. Ce qui écrit des blocs plus tard (mèche, eau) doit garder `history.step` et le remettre avec `history.within()`.
+- Ce qui n'est pas un bloc s'ajoute au coup avec `history.also({ undo, redo })`, comme les voitures dans `src/trains.ts`.
+
 ## Rails et trains
 - `src/rails.ts` : dix formes de rail (identifiants 23 à 32) et raccords automatiques, posés via `World.apply()`.
 - `src/trains.ts` : convois qui suivent la voie, accrochage, conduite. Les voitures ne sont pas des blocs : elles sont sauvegardées sous la clé `trains`.
