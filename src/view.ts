@@ -230,6 +230,8 @@ export class WorldView {
 
   private fov = 72;
   private magnify = 1;
+  /** Hauteur dont la caméra se baisse sous un plafond. */
+  private duck = 0;
   /** Grossit l'image comme une longue-vue, en resserrant l'angle de vue. */
   private lens(m: number): void {
     this.magnify = m;
@@ -375,7 +377,13 @@ export class WorldView {
   follow(p: Pose, eye: number, eyes: Eyes, zoom = 1): void {
     const m = eyes === 'yeux' ? zoom : 1;
     if (m !== this.magnify) this.lens(m);
-    const cam = this.camera, y = p.y + eye;
+    const clear = (v: { x: number; y: number; z: number }) => !this.world.blocked(v.x - 0.17, v.y - 0.17, v.z - 0.17, v.x + 0.17, v.y + 0.17, v.z + 0.17);
+    // Plafond bas, par exemple debout dans un train : on baisse les yeux, sinon on verrait à travers la roche.
+    let low = 0;
+    while (low < 1.3 && !clear({ x: p.x, y: p.y + eye - low, z: p.z })) low += 0.05;
+    if (low >= 1.3) low = 0;
+    this.duck = low > this.duck ? low : this.duck + (low - this.duck) * 0.15;
+    const cam = this.camera, y = p.y + eye - this.duck;
     cam.rotation.set(eyes === 'face' ? -p.pitch : p.pitch, p.yaw + (eyes === 'face' ? Math.PI : 0), 0);
     cam.position.set(p.x, y, p.z);
     let dist = 0;
@@ -383,9 +391,6 @@ export class WorldView {
       const back = new THREE.Vector3(0, 0, 1).applyEuler(cam.rotation), right = new THREE.Vector3(1, 0, 0).applyEuler(cam.rotation);
       const max = (eyes === 'dos' ? 4.4 : 3.4) / zoom, side = eyes === 'dos' ? 0.6 : 0, up = eyes === 'dos' ? 0.3 : -0.2;
       const at = (d: number) => { const k = d / max; return new THREE.Vector3(p.x + back.x * d + right.x * side * k, y + back.y * d + up * k, p.z + back.z * d + right.z * side * k); };
-      const clear = (v: THREE.Vector3) => {
-        return !this.world.blocked(v.x - 0.17, v.y - 0.17, v.z - 0.17, v.x + 0.17, v.y + 0.17, v.z + 0.17);
-      };
       while (dist < max && clear(at(dist + 0.1))) dist += 0.1;
       cam.position.copy(at(dist));
     }
