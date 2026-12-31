@@ -2,13 +2,14 @@
 let ctx: AudioContext | null = null;
 export const sound = { on: true };
 export function unlockSound(): void { try { ctx ??= new AudioContext(); void ctx.resume(); } catch { ctx = null; } }
-export function boom(distance: number): void {
+/** `power` : 1 pour la TNT, davantage pour un bruit plus long et plus grave. */
+export function boom(distance: number, power = 1): void {
   if (!sound.on || !ctx || ctx.state !== 'running') return;
-  const t = ctx.currentTime, len = 1.3, vol = 0.7 / (1 + distance / 10);
+  const t = ctx.currentTime, len = 1.3 * Math.sqrt(power), vol = Math.min(1, 0.7 * Math.sqrt(power)) / (1 + distance / (10 * power));
   const b = ctx.createBuffer(1, ctx.sampleRate * len, ctx.sampleRate), d = b.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.exp((-5 * i) / d.length);
   const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
-  s.buffer = b; f.type = 'lowpass'; f.frequency.setValueAtTime(1400, t); f.frequency.exponentialRampToValueAtTime(70, t + len); g.gain.value = vol;
+  s.buffer = b; f.type = 'lowpass'; f.frequency.setValueAtTime(1400 / Math.sqrt(power), t); f.frequency.exponentialRampToValueAtTime(70, t + len); g.gain.value = vol;
   s.connect(f).connect(g).connect(ctx.destination); s.start(t);
 }
 export function thud(kind: 'break' | 'place'): void {

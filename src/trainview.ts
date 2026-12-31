@@ -28,12 +28,13 @@ const partsOf = (kind: number) => (kind === TRAIN ? LOCO : CART);
 /** Modèle réduit tenu en main. */
 export function carModel(kind: number): THREE.BufferGeometry { return boxes([...partsOf(kind), ...WHEELS]).scale(0.34, 0.34, 0.34).rotateY(Math.PI / 2).translate(0, -0.12, 0); }
 
+export const carIcon = (kind: number): HTMLCanvasElement => boxIcon([...partsOf(kind), ...WHEELS]);
 /** Dessin en volume pour la barre, vu de trois quarts avant. */
-export function carIcon(kind: number, size = 72): HTMLCanvasElement {
+export function boxIcon(parts: Box[], size = 72): HTMLCanvasElement {
   const out = document.createElement('canvas');
   out.width = out.height = size;
   const g = out.getContext('2d')!, k = size * 0.56, at = (x: number, y: number, z: number): [number, number] => [size * 0.5 + (x - z) * 0.8 * k, size * 0.64 + ((x + z) * 0.4 - y * 0.92) * k];
-  const list = [...partsOf(kind), ...WHEELS].map(([x, y, z, w, h, d, c]) => ({ x: -x, y, z: -z, w: w / 2, h: h / 2, d: d / 2, c }));
+  const list = parts.map(([x, y, z, w, h, d, c]) => ({ x: -x, y, z: -z, w: w / 2, h: h / 2, d: d / 2, c }));
   list.sort((a, b) => a.x + a.z + a.y * 1.1 - b.x - b.z - b.y * 1.1);
   for (const b of list) {
     const face = (shade: number, p: [number, number][]) => {

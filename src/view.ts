@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { Avatar, type Pose } from './avatar';
-import { BLOCKS, GLOWS, IS_RAIL, IS_SHAPED, TNT, type Pass } from './blocks';
+import { BLOCKS, BOMBS, DRILL, GLOWS, IS_RAIL, IS_SHAPED, type Pass } from './blocks';
 import { LAMP_REACH, meshChunk, UV } from './mesher';
 import { aimParts, itemParts, type Part } from './shapes';
 import { CS } from './terrain';
+import type { Slice } from './drill';
+import { drillModel } from './drillview';
 import { isSlope, routesOf } from './rails';
 import { makeTexture } from './textures';
 import { carModel, TrainView } from './trainview';
@@ -126,7 +128,9 @@ export class WorldView {
   /** Morceaux modifiés depuis la dernière image : refaits une seule fois chacun, même après 200 blocs cassés. */
   private urgent = new Set<number>();
   private charges: THREE.Mesh[] = [];
-  private chargeGeo = blockGeometry(TNT, 0.98);
+  private chargeGeo = new Map(Object.keys(BOMBS).map(id => [Number(id), blockGeometry(Number(id), 0.98)]));
+  private range: THREE.Group;
+  private heldSince = 0;
   private flash = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 });
   private sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private outline: THREE.LineSegments;
@@ -167,6 +171,12 @@ export class WorldView {
     const p = Array.from({ length: BITS }, (_, i) => { m.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0)); m.setColorAt(i, C(0xffffff)); return { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, size: 1 }; });
     this.bits = { m, p, next: 0 };
     this.scene.add(this.sky, this.outline, m);
+    // Portée d'un explosif : une bulle et trois cercles.
+    this.range = new THREE.Group(); this.range.visible = false;
+    this.range.add(new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), new THREE.MeshBasicMaterial({ color: 0xff5a2a, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide })));
+    const ring = new THREE.BufferGeometry().setFromPoints(Array.from({ length: 64 }, (_, i) => new THREE.Vector3(Math.cos(i * Math.PI / 32), Math.sin(i * Math.PI / 32), 0)));
+    for (const [rx, ry] of [[0, 0], [Math.PI / 2, 0], [0, Math.PI / 2]]) { const l = new THREE.LineLoop(ring, new THREE.LineBasicMaterial({ color: 0xffd257 })); l.rotation.set(rx, ry, 0); this.range.add(l); }
+    this.scene.add(this.range);
     this.camera.rotation.order = 'YXZ';
     this.setTime('jour');
   }
@@ -214,8 +224,11 @@ export class WorldView {
     this.camera.updateProjectionMatrix();
   }
 
-  /** Charge les morceaux du plus proche au plus lointain, sans dépasser le temps accordé (ms). */
-  stream(x: number, z: number, budget: number): void {
+  /**
+   * Charge les morceaux du plus proche au plus lointain, sans dépasser le temps accordé (ms).
+   * `busy` : une explosion creuse encore, mieux vaut attendre un peu avant de refaire les morceaux touchés.
+   */
+  stream(x: number, z: number, budget: number, busy = false): void {
     const cx = toChunk(x), cz = toChunk(z), key = cx + ',' + cz;
     if (key !== this.at) {
       this.at = key; this.idle = false;
@@ -223,8 +236,7 @@ export class WorldView {
       for (const k of [...this.views.keys()]) { const c = this.world.chunks.get(k); if (!c || Math.hypot(c.cx - cx, c.cz - cz) > far) this.drop(k); }
       for (const [k, c] of this.world.chunks) if (Math.max(Math.abs(c.cx - cx), Math.abs(c.cz - cz)) > far + 2) this.world.chunks.delete(k);
     }
-    for (const k of this.urgent) if (this.views.has(k)) { const c = this.world.chunks.get(k)!; this.build(c.cx, c.cz); }
-    this.urgent.clear();
+    if (this.rebuild(cx, cz, budget, busy)) return;
     if (this.idle) return;
     const end = performance.now() + budget;
     for (const [dx, dz] of this.ring) {
@@ -239,6 +251,21 @@ export class WorldView {
       if (performance.now() > end) return;
     }
     this.idle = true;
+  }
+  /** Refait les morceaux modifiés. Un geste du joueur (4 au plus) se voit tout de suite ; une grosse explosion s'étale. Vrai s'il en reste. */
+  private rebuild(cx: number, cz: number, budget: number, busy: boolean): boolean {
+    const now = performance.now(), many = this.urgent.size > 4;
+    if (!busy) this.heldSince = 0;
+    else if (many) { this.heldSince ||= now; if (now - this.heldSince < 300) return true; this.heldSince = now; }
+    const far = (k: number) => { const c = this.world.chunks.get(k); return c ? Math.hypot(c.cx - cx, c.cz - cz) : 0; };
+    for (const k of many ? [...this.urgent].sort((a, b) => far(a) - far(b)) : this.urgent) {
+      this.urgent.delete(k);
+      if (!this.views.has(k)) continue;
+      const c = this.world.chunks.get(k)!;
+      this.build(c.cx, c.cz);
+      if (many && performance.now() - now > budget) return this.urgent.size > 0;
+    }
+    return false;
   }
   /** Part (0 à 1) des morceaux affichés dans un petit rayon : sert à l'écran de chargement. */
   progress(x: number, z: number, r = 3): number {
@@ -281,6 +308,18 @@ export class WorldView {
     }
     this.outline.scale.y = h; this.outline.position.set(b.x + 0.5, b.y + h / 2, b.z + 0.5);
   }
+  /** Entoure la tranche que la foreuse va creuser. */
+  highlightSlice(s: Slice | null): void {
+    this.outline.visible = !!s;
+    if (!s) return;
+    this.outline.rotation.set(0, 0, 0); this.outline.scale.set(s.x1 - s.x0 + 1, s.y1 - s.y0 + 1, s.z1 - s.z0 + 1);
+    this.outline.position.set((s.x0 + s.x1 + 1) / 2, (s.y0 + s.y1 + 1) / 2, (s.z0 + s.z1 + 1) / 2);
+  }
+  /** Montre jusqu'où un explosif va creuser. */
+  showRange(at: { x: number; y: number; z: number; id: number } | null): void {
+    this.range.visible = !!at;
+    if (at) { this.range.position.set(at.x, at.y, at.z); this.range.scale.setScalar(BOMBS[at.id].radius); }
+  }
   burst(x: number, y: number, z: number, color: number): void {
     const { m, p } = this.bits;
     for (let i = 0; i < 12; i++) {
@@ -302,8 +341,8 @@ export class WorldView {
   /** Bloc tenu en main par le personnage. */
   hold(id: number): void {
     let g = this.handGeo.get(id);
-    if (!g) this.handGeo.set(id, (g = isCar(id) ? carModel(id) : IS_RAIL[id] ? blockGeometry(id, 0.3).scale(1, 0.12, 1) : blockGeometry(id, 0.24)));
-    this.avatar.hold(g, isCar(id) ? null : BLOCKS[id].pass === 'glass' ? this.mats.glass : this.mats.cutout);
+    if (!g) this.handGeo.set(id, (g = isCar(id) ? carModel(id) : id === DRILL ? drillModel() : IS_RAIL[id] ? blockGeometry(id, 0.3).scale(1, 0.12, 1) : blockGeometry(id, 0.24)));
+    this.avatar.hold(g, isCar(id) || id === DRILL ? null : BLOCKS[id].pass === 'glass' ? this.mats.glass : this.mats.cutout);
   }
   /**
    * Place la caméra : dans les yeux du personnage, derrière lui ou devant lui.
@@ -347,22 +386,23 @@ export class WorldView {
     if (!aboard) floor = this.world.floorUnder(p.x, p.z, p.x, p.z, p.y + 0.01, 7);
     this.avatar.update(dt, p, this.lightAt(p.x, p.y + 1, p.z), floor);
   }
-  /** Boule de feu, fumée et débris. */
-  blast(x: number, y: number, z: number, debris: number[]): void {
-    const { m, p } = this.bits;
-    for (let i = 0; i < 64; i++) {
+  /** Boule de feu, fumée et débris. `power` : 1 pour la TNT. */
+  blast(x: number, y: number, z: number, debris: number[], power = 1): void {
+    const { m, p } = this.bits, wide = Math.sqrt(power), n = Math.min(180, Math.round(64 * wide));
+    for (let q = 0; q < n; q++) {
+      const i = (q * 64) / n;
       const k = this.bits.next = (this.bits.next + 1) % p.length, kind = i < 22 ? 'fire' : i < 38 ? 'smoke' : 'bit';
       const a = Math.random() * 6.283, u = Math.random() * 2 - 1, s = Math.sqrt(1 - u * u), v = kind === 'fire' ? 9 : kind === 'smoke' ? 4 : 11;
-      p[k] = { x, y, z, vx: Math.cos(a) * s * v, vy: u * v + (kind === 'fire' ? 4 : 7), vz: Math.sin(a) * s * v, life: 0.35 + Math.random() * (kind === 'fire' ? 0.25 : 0.7), size: kind === 'bit' ? 1.6 : 5 + Math.random() * 5 };
-      const c = kind === 'fire' ? C([0xfff2b0, 0xffb347, 0xff7a3d][i % 3]) : kind === 'smoke' ? C([0x6d6a72, 0x9a969c][i % 2]) : C(debris.length ? debris[Math.floor(Math.random() * debris.length)] : 0x777777);
+      p[k] = { x, y, z, vx: Math.cos(a) * s * v * wide, vy: u * v * wide + (kind === 'fire' ? 4 : 7), vz: Math.sin(a) * s * v * wide, life: 0.35 * wide + Math.random() * (kind === 'fire' ? 0.25 : 0.7), size: kind === 'bit' ? 1.6 * wide : (5 + Math.random() * 5) * power };
+      const c = kind === 'fire' ? C([0xfff2b0, 0xffb347, 0xff7a3d][q % 3]) : kind === 'smoke' ? C([0x6d6a72, 0x9a969c][q % 2]) : C(debris.length ? debris[Math.floor(Math.random() * debris.length)] : 0x777777);
       m.setColorAt(k, kind === 'fire' ? c : c.multiply(TIMES[this.time].light));
     }
     m.instanceColor!.needsUpdate = true;
   }
-  /** Affiche les TNT allumées ; elles clignotent de plus en plus vite. */
+  /** Affiche les explosifs allumés ; ils clignotent de plus en plus vite. */
   showCharges(list: readonly Charge[]): void {
     while (this.charges.length < list.length) {
-      const m = new THREE.Mesh(this.chargeGeo, this.mats.opaque);
+      const m = new THREE.Mesh(this.chargeGeo.get(list[0].id), this.mats.opaque);
       m.add(new THREE.Mesh(new THREE.BoxGeometry(1.01, 1.01, 1.01), this.flash));
       this.scene.add(m); this.charges.push(m);
     }
@@ -370,6 +410,7 @@ export class WorldView {
       const c = list[i];
       m.visible = !!c;
       if (!c) return;
+      m.geometry = this.chargeGeo.get(c.id)!;
       m.position.set(c.x, c.y, c.z); m.scale.setScalar(1 + Math.max(0, 0.3 - c.fuse) * 0.5);
       m.children[0].visible = Math.sin(14 / (c.fuse + 0.35)) > 0.2;
     });

@@ -20,7 +20,8 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 
 ## Eau, TNT, personnage
 - `src/fluid.ts` : écoulement (identifiant 13 = source, 16 à 22 = eau courante). En multijoueur, un seul poste devra le calculer.
-- `src/tnt.ts` : charges allumées et explosions, dégâts appliqués via `World.apply()`.
+- `src/tnt.ts` : charges allumées et explosions, dégâts appliqués via `World.apply()`. Force et mèche de chaque explosif : `BOMBS` dans `src/blocks.ts`. Une grosse explosion s'étale sur plusieurs images pour ne pas figer un téléphone.
+- `src/drill.ts` : foreuse, galerie de 3 sur 3 (droite, en pente ou puits). Identifiants 200 à 202 : explosifs, 203 : foreuse, 204 à 209 libres.
 - `src/look.ts` : apparences (personnages tout prêts, coiffures, tenues, accessoires), toutes originales et dessinées en boîtes. `src/character.ts` : écran « Mon personnage ». Le choix est gardé sur l'appareil (`cubaterre.personnage`) et vaut pour tous les mondes.
 - `src/avatar.ts` : corps du personnage et animations ; `WorldView.follow()` gère les trois vues.
 
@@ -38,7 +39,7 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 
 ## Formes
 - `src/shapes.ts` : tout bloc qui ne remplit pas sa case (escalier, demi-bloc, barrière, portillon, porte, trappe, échelle) est une liste de boîtes en seizièmes de case. Dessin, icône, objet en main, collisions, visée et contour en découlent.
-- Identifiants 80 à 180, orientation et état compris ; prochains libres : 181 à 199, puis dès 210 (200 à 209 réservés aux explosifs). L'angle des escaliers et les raccords des barrières ne sont pas enregistrés : ils se déduisent des voisins.
+- Identifiants 80 à 180, orientation et état compris ; prochains libres : 181 à 199, puis dès 210 (200 à 209 réservés aux explosifs et à la foreuse). L'angle des escaliers et les raccords des barrières ne sont pas enregistrés : ils se déduisent des voisins.
 - Nouvel objet (torche, lampe...) : identifiants et nom dans `src/blocks.ts` (`shaped`, avec `glow` s'il éclaire), une ligne `register` dans `src/shapes.ts`, puis `LIBRARY`. Si sa pose dépend du regard ou d'un mur, l'ajouter à `plan()`.
 - Les morceaux sont en 16 bits et la couche de texture en 8 bits (256 au plus). Un identifiant inconnu, venu d'une version plus récente, est affiché comme de l'air mais reste dans la sauvegarde.
 
