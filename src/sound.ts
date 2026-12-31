@@ -23,6 +23,17 @@ export function thud(kind: 'break' | 'place'): void {
   s.connect(f).connect(g).connect(ctx.destination); o.connect(og).connect(ctx.destination);
   s.start(t); o.start(t); o.stop(t + len);
 }
+/** Le « clac » d'un aiguillage : deux chocs de métal. */
+export function clack(distance = 0): void {
+  if (!sound.on || !ctx || ctx.state !== 'running' || distance > 40) return;
+  const t = ctx.currentTime, vol = 0.22 / (1 + distance / 6);
+  for (const [at, hz, k] of [[0, 1900, 0.6], [0.07, 1250, 1]]) for (const m of [1, 1.51]) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'square'; o.frequency.setValueAtTime(hz * m, t + at); o.frequency.exponentialRampToValueAtTime(hz * m * 0.6, t + at + 0.05);
+    g.gain.setValueAtTime(0.0001, t); g.gain.setValueAtTime(vol * k * 0.5, t + at); g.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.06);
+    o.connect(g).connect(ctx.destination); o.start(t + at); o.stop(t + at + 0.07);
+  }
+}
 /** Un souffle de vapeur. */
 export function chuff(distance: number, speed: number): void {
   if (!sound.on || !ctx || ctx.state !== 'running' || distance > 40) return;

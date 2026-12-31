@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { boxes, type Box } from './avatar';
 import { TRAIN } from './blocks';
-import type { Car, Pose3, Trains } from './trains';
+import type { Ahead, Car, Pose3, Trains } from './trains';
 
 const BODY = 0x2c5f8a, BODY_D = 0x1f4767, TRIM = 0xf4b63f, IRON = 0x3a3d4c, IRON_L = 0x5d6275, ROOF = 0xe8dcc0, RED = 0xe0593a, WOOD = 0xb67a4c, WOOD_D = 0x8a5638, WHEEL_R = 0.14;
 /** Petite locomotive à cabine ouverte ; l'avant est vers -z, l'origine sur le dessus du rail. */
@@ -66,7 +66,31 @@ export class TrainView {
   private models = new Map<Car, Model>();
   private geo = new Map<number, THREE.BufferGeometry>();
   private wheel = wheelGeometry();
-  constructor(private scene: THREE.Scene, private lightAt: (x: number, y: number, z: number) => THREE.Color) {}
+  private arrow = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, opacity: 0.92 }));
+  private arrowKey = '';
+  constructor(private scene: THREE.Scene, private lightAt: (x: number, y: number, z: number) => THREE.Color) { this.arrow.visible = false; this.arrow.frustumCulled = false; scene.add(this.arrow); }
+
+  /** Flèche au sol le long de la voie choisie, verte tout droit et orange déviée. */
+  showRoute(trains: Trains, next: Ahead | null): void {
+    this.arrow.visible = !!next;
+    const key = next ? `${next.x},${next.y},${next.z},${next.id}` : '';
+    if (!next || key === this.arrowKey) { this.arrowKey = key; return; }
+    this.arrowKey = key;
+    // En bout de voie les points se répètent : on ne garde que ceux qui avancent.
+    const pts = trains.route(next.x, next.y, next.z).filter((p, i, all) => !i || Math.hypot(p[0] - all[i - 1][0], p[2] - all[i - 1][2]) > 0.02);
+    const pos: number[] = [], ind: number[] = [], up = 0.05, n = pts.length;
+    const side = (i: number, w: number) => {
+      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)], dx = b[0] - a[0], dz = b[2] - a[2], l = Math.hypot(dx, dz) || 1, p = pts[i];
+      pos.push(p[0] - (dz / l) * w, p[1] + up, p[2] + (dx / l) * w, p[0] + (dz / l) * w, p[1] + up, p[2] - (dx / l) * w);
+    };
+    const neck = Math.max(1, n - 6);
+    for (let i = 0; i <= neck; i++) { side(i, 0.13); if (i) { const k = i * 2; ind.push(k - 2, k - 1, k, k - 1, k + 1, k); } }
+    // La pointe suit elle aussi la voie, pour rester au-dessus d'une pente.
+    for (let i = neck, m = pos.length / 3; i < n; i++, m += 2) { side(i, 0.4 * (1 - (i - neck) / Math.max(1, n - 1 - neck))); if (i > neck) ind.push(m - 2, m - 1, m, m - 1, m + 1, m); }
+    this.arrow.geometry.dispose();
+    this.arrow.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)).setIndex(ind);
+    this.arrow.material.color.setHex(next.turned ? 0xff9a2e : 0x4df08a, THREE.LinearSRGBColorSpace);
+  }
 
   clear(): void { for (const c of [...this.models.keys()]) this.drop(c); }
   private drop(c: Car): void { const m = this.models.get(c)!; this.scene.remove(m.root); m.mat.dispose(); this.models.delete(c); }

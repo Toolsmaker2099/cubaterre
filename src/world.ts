@@ -1,5 +1,5 @@
-import { AIR, BEDROCK, BLOCKS, CASTS_SHADE, GLOWS, IS_ITEM, IS_RAIL, IS_SHAPED, IS_SOLID, RAIL, WATER } from './blocks';
-import { DX, DZ } from './rails';
+import { AIR, BEDROCK, BLOCKS, CASTS_SHADE, GLOWS, IS_ITEM, IS_RAIL, IS_SHAPED, IS_SOLID, WATER } from './blocks';
+import { DX, DZ, isSwitch, routesOf, signalBoxes } from './rails';
 import { aimParts, solidParts, type Part } from './shapes';
 import { CS, H, idx, Terrain, type Kind } from './terrain';
 
@@ -141,7 +141,13 @@ export class World {
         if (hit && hit.t <= max) return { x, y, z, id, ...hit, h: o.y + d.y * hit.t - y };
       } else if (IS_SOLID[id] || (water && id === WATER)) return { x, y, z, id, nx, ny, nz, t, h: o.y + d.y * t - y };
       // Un rail est tout plat : le rayon doit passer près de sa surface.
-      if (IS_RAIL[id] && this.nearRail(o, d, id - RAIL, x, y, z, t, Math.min(tx, ty, tz))) return { x, y, z, id, nx, ny, nz, t, h: 0 };
+      if (IS_RAIL[id] && this.nearRail(o, d, routesOf(id)[0], x, y, z, t, Math.min(tx, ty, tz))) return { x, y, z, id, nx, ny, nz, t, h: 0 };
+      // La lanterne d'un aiguillage est dans la case du dessus : la viser, c'est viser l'aiguillage.
+      const under = id === AIR ? this.get(x, y - 1, z) : AIR;
+      if (isSwitch(under)) {
+        const hit = hitParts(signalBoxes(under).map(b => ({ b })), o, d, x, y - 1, z);
+        if (hit && hit.t <= max) return { x, y: y - 1, z, id: under, ...hit, h: 1 };
+      }
       nx = ny = nz = 0;
       if (tx <= ty && tx <= tz) { t = tx; tx += dx; x += sx; nx = -sx; }
       else if (ty <= tz) { t = ty; ty += dy; y += sy; ny = -sy; }

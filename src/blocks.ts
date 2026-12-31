@@ -21,7 +21,11 @@ export const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, COBBLE = 4, SAND = 5, SNOW
   /** + d (côté des gonds) + 4 si en haut de la case + 8 si ouverte. */
   TRAPDOOR = 161,
   /** + d (côté du mur). */
-  LADDER = 177;
+  LADDER = 177,
+  /** Aiguillage, 16 identifiants : + d (côté de l'entrée) + 4 si la voie déviée part à droite + 8 si elle est choisie. */
+  SWITCH = 300,
+  /** Croisement : deux voies droites qui se coupent. */
+  CROSS = 316;
   // Prochains identifiants libres : 181 à 199, puis dès 210 (200 à 209 réservés aux explosifs). Les morceaux sont en 16 bits, donc rien n'oblige à s'arrêter à 255.
 
 /** Les douze teintes : nom, accord au masculin et au féminin, couleur. L'ordre est enregistré dans les sauvegardes. */
@@ -42,8 +46,9 @@ export const T = {
   /** Douze couches chacune, dans l'ordre de HUES. */
   wool: 21, concrete: 33, stained: 45,
   timber: 57, door: 58, trapdoor: 59,
+  switchBed: 60, crossBed: 61, signalGo: 62, signalTurn: 63,
 } as const;
-export const LAYERS = 60;
+export const LAYERS = 64;
 
 export type Pass = 'opaque' | 'cutout' | 'glass' | 'water';
 export interface BlockDef {
@@ -64,6 +69,8 @@ export interface BlockDef {
   shade?: boolean;
   /** Éclaire autour de lui. */
   glow?: boolean;
+  /** Voie ferrée, à plat ou en pente (voir rails.ts). */
+  rail?: boolean;
 }
 const def = (name: string, top: number, side: number, bottom: number, color: number, pass: Pass = 'opaque'): BlockDef =>
   ({ name, top, side, bottom, color, pass, solid: pass !== 'water', opaque: pass === 'opaque' });
@@ -86,8 +93,10 @@ BLOCKS[WATER] = def('Eau', T.water, T.water, T.water, 0x3f9fc8, 'water');
 BLOCKS[BEDROCK] = def('Socle', T.bedrock, T.bedrock, T.bedrock, 0x3a3444);
 BLOCKS[TNT] = def('TNT', T.tntTop, T.tntSide, T.tntTop, 0xe2543a);
 for (let i = 0; i < 7; i++) BLOCKS[FLOW + i] = BLOCKS[WATER];
-const rail: BlockDef = { ...def('Rail', T.railStraight, T.railMetal, T.railMetal, 0x9a8f82, 'cutout'), solid: false };
+const rail: BlockDef = { ...def('Rail', T.railStraight, T.railMetal, T.railMetal, 0x9a8f82, 'cutout'), solid: false, rail: true, item: RAIL };
 for (let i = 0; i < 10; i++) BLOCKS[RAIL + i] = rail;
+for (let i = 0; i < 16; i++) BLOCKS[SWITCH + i] = { ...rail, name: 'Aiguillage', top: T.switchBed, item: SWITCH };
+BLOCKS[CROSS] = { ...rail, name: 'Croisement', top: T.crossBed, item: CROSS };
 BLOCKS[TRAIN] = { ...def('Locomotive', 0, 0, 0, 0x2c5f8a), solid: false, opaque: false };
 BLOCKS[WAGON] = { ...def('Wagon', 0, 0, 0, 0xb67a4c), solid: false, opaque: false };
 HUES.forEach(({ m, f, color }, i) => {
@@ -131,7 +140,7 @@ export const LIBRARY: Tab[] = [
     { name: 'Portes', ids: [DOOR, TRAPDOOR, GATE, FENCE, LADDER], short: ['Porte', 'Trappe', 'Portillon', 'Barrière', 'Échelle'] },
   ] },
   { name: 'Couleurs', ids: [], families: [hues('Laine', WOOL, 'f'), hues('Béton', CONCRETE, 'm'), hues('Verre coloré', STAINED, 'm')] },
-  { name: 'Objets', ids: [LANTERN, TNT, RAIL, TRAIN, WAGON] },
+  { name: 'Objets', ids: [LANTERN, TNT, RAIL, SWITCH, CROSS, TRAIN, WAGON] },
 ];
 /** Tout ce que le joueur peut mettre dans sa barre. */
 export const OFFERED = new Set(LIBRARY.flatMap(t => [...t.ids, ...(t.families ?? []).flatMap(f => f.ids)]));
@@ -151,7 +160,7 @@ export const IS_ITEM = table((_, id) => id === TRAIN || id === WAGON);
 export const IS_OPAQUE = table(b => b.opaque);
 export const IS_SOLID = table(b => b.solid);
 export const IS_WATER = table(b => b.pass === 'water');
-export const IS_RAIL = table(b => b === rail);
+export const IS_RAIL = table(b => b.rail);
 export const IS_SHAPED = table(b => b.shaped);
 export const IS_FLOOR = table(b => b.floor ?? (b.solid && !b.shaped));
 export const GLOWS = table(b => b.glow);

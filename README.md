@@ -27,7 +27,9 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 ## Rails et trains
 - `src/rails.ts` : dix formes de rail (identifiants 23 à 32) et raccords automatiques, posés via `World.apply()`.
 - `src/trains.ts` : convois qui suivent la voie, accrochage, conduite. Les voitures ne sont pas des blocs : elles sont sauvegardées sous la clé `trains`.
-- `src/trainview.ts` : modèles de la locomotive et du wagon.
+- `src/trainview.ts` : modèles de la locomotive et du wagon, flèche au sol devant un aiguillage.
+- Jonctions : aiguillage (identifiants 300 à 315, orientation et voie choisie comprises) et croisement (316) ; 317 à 339 libres pour les rails. `routesOf()` donne les voies d'une case, celle qui est choisie en premier.
+- `Trains` note à chaque image les cases sous les trains (`locks`) : un aiguillage occupé ne bascule pas, un train venu de l'autre branche le met dans son sens, et un train s'arrête devant une jonction où un autre passe en travers.
 
 ## Formes
 - `src/shapes.ts` : tout bloc qui ne remplit pas sa case (escalier, demi-bloc, barrière, portillon, porte, trappe, échelle) est une liste de boîtes en seizièmes de case. Dessin, icône, objet en main, collisions, visée et contour en découlent.
