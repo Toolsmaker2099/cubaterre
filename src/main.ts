@@ -166,10 +166,15 @@ async function boot(): Promise<void> {
   const leave = () => {
     if (!ride) return;
     const p = trains.has(ride) ? trains.pose(ride) : { x: player.x, y: player.y, z: player.z, yaw: rideYaw };
-    ride = null; player.vx = player.vy = player.vz = 0;
+    const car = ride;
+    player.vx = player.vy = player.vz = 0;
     const spots = [1, -1].flatMap(k => [0, 1, -1].map(dy => ({ x: p.x + Math.cos(p.yaw) * k, y: Math.floor(p.y) + dy + 0.01, z: p.z - Math.sin(p.yaw) * k }))).filter(q => player.fits(q.x, q.y, q.z));
     // De préférence là où il y a un sol.
-    const to = spots.find(q => world.solid(Math.floor(q.x), Math.floor(q.y) - 1, Math.floor(q.z))) ?? spots[0];
+    const to = spots.find(q => world.solid(Math.floor(q.x), Math.floor(q.y) - 1, Math.floor(q.z)))
+      // Tunnel étroit : devant ou derrière le train, sinon à sa place.
+      ?? player.refuge((x, y, z) => trains.cars.some(c => { const q = trains.pose(c); return Math.abs(q.y - y) < 1.5 && Math.hypot(q.x - x - 0.5, q.z - z - 0.5) < 1; })) ?? player.refuge() ?? spots[0];
+    if (!to && trains.has(car)) { toast('Pas la place de descendre ici : avance un peu.'); return; }
+    ride = null;
     if (to) Object.assign(player, to); else player.unstick();
   };
   /** Debout sur le plancher de la voiture ; la vue suit les virages en douceur. */
@@ -269,7 +274,7 @@ async function boot(): Promise<void> {
     const h = world.history, had = ride || player.fits(player.x, player.y, player.z), list = back ? h.undo() : h.redo();
     if (!list) { toast(back ? 'Plus rien à annuler.' : 'Plus rien à rétablir.'); return; }
     hasEdit(); thud(back ? 'break' : 'place');
-    if (had && !ride && !player.fits(player.x, player.y, player.z) && !player.makeRoom()) { player.unstick(); player.vx = player.vy = player.vz = 0; toast('Un bloc est revenu à ta place : te voilà juste au-dessus.'); return; }
+    if (had && !ride && !player.fits(player.x, player.y, player.z) && !player.makeRoom()) { player.unstick(); player.vx = player.vy = player.vz = 0; toast('Un bloc est revenu à ta place : te voilà juste à côté.'); return; }
     let near = Infinity;
     for (const c of list) near = Math.min(near, Math.hypot(c.x - player.x, c.y - player.y, c.z - player.z));
     if (near > 24 && near < Infinity) toast(`Coup ${back ? 'annulé' : 'rétabli'} à ${Math.round(near)} blocs d'ici.`);
@@ -379,7 +384,7 @@ async function boot(): Promise<void> {
     // Un appel, un coup : tout ce qu'il change s'annule ensemble.
     act: (kind, at) => world.history.run(() => act(kind, at)),
     steer(side) { if (next && ride && next.turned !== ((side === 1) === next.right)) flipSwitch(next.x, next.y, next.z); },
-    toggleFly() { if (asleep) return; leave(); player.flying = !player.flying; if (player.flying) player.vy = 3; },
+    toggleFly() { if (asleep) return; leave(); if (ride) return; player.flying = !player.flying; if (player.flying) player.vy = 3; },
     changeView() {
       const next: Record<Eyes, Eyes> = { dos: 'face', face: 'yeux', yeux: 'dos' };
       setEyes(next[prefs.eyes]); savePrefs(prefs); scope = 1; zoom = zoomGoal();
@@ -597,6 +602,6 @@ async function boot(): Promise<void> {
     view.render(dt, playing && player.submerged(eye.y, eye.x, eye.z));
   };
   requestAnimationFrame(frame);
-  Object.assign(window, { cubaterre: { hotbar, map, get fluid() { return fluid; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0, kind = RAIL) => placeRail(world, x, y, z, yaw, kind), player, view, input, writer, setTime, get asleep() { return asleep; }, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
+  Object.assign(window, { cubaterre: { hotbar, map, board, get fluid() { return fluid; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0, kind = RAIL) => placeRail(world, x, y, z, yaw, kind), player, view, input, writer, setTime, get asleep() { return asleep; }, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
 }
 void boot();

@@ -42,7 +42,30 @@ export class Player {
     return true;
   }
   private settle(floor: number): void { const y = floor + EPS; this.sink += y - this.y; this.y = y; }
-  unstick(): void { while (this.y < H && !this.free(this.x, this.y, this.z)) this.y = Math.floor(this.y) + 1 + EPS; }
+  /**
+   * Place libre la plus proche où tenir debout, atteinte sans traverser de mur : dans un tunnel, on y reste.
+   * `busy` écarte des cases, par exemple celles d'un train.
+   */
+  refuge(busy: (x: number, y: number, z: number) => boolean = () => false): { x: number; y: number; z: number } | null {
+    const at = [[Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)]], seen = new Set([at[0].join()]), w = this.world;
+    for (let i = 0; i < at.length && i < 500; i++) {
+      const [x, y, z] = at[i];
+      if (!busy(x, y, z) && w.solid(x, y - 1, z) && this.free(x + 0.5, y + EPS, z + 0.5)) return { x: x + 0.5, y: y + EPS, z: z + 0.5 };
+      for (const [a, b, c] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0]]) {
+        const n = [x + a, y + b, z + c], k = n.join();
+        if (seen.has(k) || w.solid(n[0], n[1], n[2])) continue;
+        seen.add(k); at.push(n);
+      }
+    }
+    return null;
+  }
+  /** Sort d'un bloc : à côté si possible, sinon tout en haut. */
+  unstick(): void {
+    if (this.free(this.x, this.y, this.z)) return;
+    const to = this.refuge();
+    if (to) Object.assign(this, to); else this.rise();
+  }
+  private rise(): void { while (this.y < H && !this.free(this.x, this.y, this.z)) this.y = Math.floor(this.y) + 1 + EPS; }
   /**
    * Se pose dans cette colonne : à `y` ou au-dessus s'il n'y a pas la place, puis sur le sol le plus proche en dessous.
    * Au-dessus de l'eau, il plane. Renvoie vrai dans ce cas.
@@ -51,7 +74,7 @@ export class Player {
     const px = Math.floor(x), pz = Math.floor(z), w = this.world;
     for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) w.ensure(Math.floor(px / CS) + i, Math.floor(pz / CS) + j);
     Object.assign(this, { x: px + 0.5, y: y + EPS, z: pz + 0.5, vx: 0, vy: 0, vz: 0, sink: 0, flying: false, grounded: false });
-    this.unstick();
+    this.rise();
     const floor = w.floorUnder(this.x - R, this.z - R, this.x + R, this.z + R, this.y, H + 2) ?? 1;
     for (let b = Math.floor(this.y); b >= floor; b--) if (IS_WATER[w.get(px, b, pz)]) { this.y = b + 1 + EPS; this.flying = true; return true; }
     this.y = floor + EPS; this.grounded = true;
