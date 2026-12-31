@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BLOCKS, LAYERS, RAIL, T } from './blocks';
 import { rng } from './noise';
+import { itemParts } from './shapes';
 
 /** Textures originales, dessinées par le code : aucune image à télécharger. Ligne 0 = bas du bloc. */
 export const S = 32;
@@ -136,6 +137,25 @@ function build(): void {
     if (hub < 3.2) return hub < 1.6 ? [255, 214, 120] : [70, 60, 66];
     return d < 1.2 ? [255, 200, 87] : d < 3.7 ? mix([232, 100, 70], [188, 54, 44], d / 3.7) : [104, 30, 34];
   });
+  /** Bois plus foncé, à fil horizontal : barrières, portillons, échelles. */
+  const timber = (x: number, y: number): RGB => mix([142, 94, 52], [182, 128, 76], step(n16(x * 0.25, y) * 0.6 + n4(x, y) * 0.4, 5));
+  paint(T.timber, timber);
+  const frame = (x: number, y: number) => Math.min(x, y, S - 1 - x, S - 1 - y);
+  // Haut de porte : deux carreaux ajourés sous une traverse. Le bas reprend le panneau de la trappe.
+  paint(T.door, (x, y) => {
+    const e = Math.min(x, S - 1 - x, S - 1 - y), pane = y > 9 && y < 27 && Math.abs(x - 15.5) > 1.5 && e > 4;
+    if (pane) return y === 10 || y === 26 || x === 5 || x === 26 || Math.abs(Math.abs(x - 15.5) - 2) < 0.6 ? [112, 70, 40] : [200, 236, 240, 0];
+    if (e === 0) return [120, 76, 44];
+    return mul(mix(timber(y, x), [214, 156, 96], 0.45), y === 27 || y === 9 ? 0.86 : 1);
+  });
+  paint(T.trapdoor, (x, y) => {
+    const e = frame(x, y);
+    if (e === 0 || e === 5) return [120, 76, 44];
+    if (e < 5) return mix(timber(y, x), [214, 156, 96], 0.45);
+    // Croisillon en relief sur des planches verticales.
+    const cross = Math.abs(x - y) < 3 || Math.abs(x + y - 31) < 3;
+    return cross ? mix(timber(x, y), [214, 156, 96], 0.45) : mul(timber(y, x), x % 5 === 0 ? 0.72 : 0.92);
+  });
   const gravel = cells(12, 9);
   /** `across` : position en travers de la voie ; `along` : position le long, en traverses. */
   const track = (x: number, y: number, across: number, along: number): Px => {
@@ -187,6 +207,27 @@ export function blockIcon(id: number, size = 72): HTMLCanvasElement {
     for (const x of [3, 25]) { q.fillStyle = '#5b6272'; q.fillRect(x, 0, 4, S); q.fillStyle = '#dfe6ee'; q.fillRect(x, 0, 2.5, S); }
     g.setTransform((size * 0.48) / S, (size * 0.27) / S, (-size * 0.48) / S, (size * 0.27) / S, size / 2, size * 0.23);
     g.drawImage(top, 0, 0);
+    return out;
+  }
+  if (b.shaped) {
+    const parts = [...itemParts(id)], tall = Math.max(16, ...parts.map(p => p.b[4])) / 16, k = size * 0.44 / 16 / (tall > 1 ? 1.45 : 1), up = k * 1.09;
+    // Projection du haut vers le bas : x part à droite, z à gauche, comme les blocs pleins.
+    const at = (x: number, y: number, z: number): [number, number] => [size / 2 + (x - z) * k, size * 0.03 + (x + z) * k * 0.545 + (16 * tall - y) * up];
+    const images = new Map<string, HTMLCanvasElement>(), img = (layer: number, shade: number) => { const q = layer + '/' + shade; if (!images.has(q)) images.set(q, face(layer, shade)); return images.get(q)!; };
+    // De la plus lointaine à la plus proche.
+    parts.sort((p, q) => { const [a, c] = [p.b, q.b]; return a[3] <= c[0] || a[4] <= c[1] || a[5] <= c[2] ? -1 : c[3] <= a[0] || c[4] <= a[1] || c[5] <= a[2] ? 1 : a[0] + a[1] + a[2] - c[0] - c[1] - c[2]; });
+    for (const { b: [x0, y0, z0, x1, y1, z1], tex } of parts) {
+      /** Image, zone de texture (colonne, ligne, largeur, hauteur en seizièmes), coin de départ et axes. */
+      const side = (layer: number, shade: number, u: number, v: number, w: number, h: number, o: [number, number], a: [number, number], c: [number, number]) => {
+        g.setTransform(a[0], a[1], c[0], c[1], o[0], o[1]);
+        g.drawImage(img(layer, shade), u * 2, v * 2, w * 2, h * 2, 0, 0, w, h);
+      };
+      const low = Math.floor(y0 / 16) * 16, row = 16 - Math.min(16, y1 - low), X: [number, number] = [k, k * 0.545], Z: [number, number] = [-k, k * 0.545], Y: [number, number] = [0, up];
+      const zs = Math.max(0, z0), ze = Math.min(16, z1), xs = Math.max(0, x0), xe = Math.min(16, x1);
+      side(tex ?? b.top, 1.05, xs, zs, xe - xs, ze - zs, at(xs, y1, zs), X, Z);
+      side(tex ?? b.side, 0.86, xs, row, xe - xs, y1 - y0, at(xs, y1, ze), X, Y);
+      side(tex ?? b.side, 0.68, 16 - ze, row, ze - zs, y1 - y0, at(xe, y1, ze), [k, -k * 0.545], Y);
+    }
     return out;
   }
   const w = size * 0.44, h = size * 0.24, v = size * 0.48, cx = size / 2, y0 = size * 0.03;

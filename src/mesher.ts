@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { AIR, BLOCKS, IS_OPAQUE, IS_RAIL, IS_WATER, LANTERN, RAIL, T, waterHeight, type Pass } from './blocks';
+import { AIR, BLOCKS, GLOWS, IS_OPAQUE, IS_RAIL, IS_SHAPED, IS_WATER, RAIL, T, waterHeight, type Pass } from './blocks';
 import { DX, DZ, isCurve, isSlope, railPoint, SHAPES } from './rails';
+import { drawParts, type Part } from './shapes';
 import { CS, H, idx } from './terrain';
 import { chunkKey, type Chunk, type World } from './world';
 
@@ -14,17 +15,21 @@ const FACES = [
   { n: [0, 0, -1], o: [1, 0, 0], u: [-1, 0, 0], v: [0, 1, 0], s: 0.66 },
 ];
 const P = CS + 2, PP = P * P;
-const pad = new Uint8Array(PP * (H + 2)), tops = new Uint8Array(PP);
+const pad = new Uint16Array(PP * (H + 2)), tops = new Uint8Array(PP);
 const AO = [0.48, 0.66, 0.83, 1];
 export const LAMP_REACH = 9;
 
+/** Position d'une texture : 128 = une case entière. */
+export const UV = 128;
+/** aData = couche, ombre, ciel, lampe ; aTex = u, v (deux octets libres pour la suite). */
 class Buf {
-  pos = new Float32Array(4096 * 3); dat = new Uint8Array(4096 * 4); ind = new Uint32Array(6144); v = 0; i = 0;
+  pos = new Float32Array(4096 * 3); dat = new Uint8Array(4096 * 4); tex = new Uint8Array(4096 * 4); ind = new Uint32Array(6144); v = 0; i = 0;
   reset() { this.v = 0; this.i = 0; }
   room() {
     if ((this.v + 4) * 3 > this.pos.length) {
       const p = new Float32Array(this.pos.length * 2); p.set(this.pos); this.pos = p;
       const d = new Uint8Array(this.dat.length * 2); d.set(this.dat); this.dat = d;
+      const t = new Uint8Array(this.tex.length * 2); t.set(this.tex); this.tex = t;
       const n = new Uint32Array(this.ind.length * 2); n.set(this.ind); this.ind = n;
     }
   }
@@ -77,10 +82,39 @@ export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeom
       let lamp = 0;
       for (const [lx, ly, lz] of lamps) lamp = Math.max(lamp, 1 - Math.hypot(px + ox - lx, py - ly, pz + oz - lz) / LAMP_REACH);
       buf.pos.set([px, py, pz], buf.v * 3);
-      buf.dat.set([layer | (((k + turn) & 3) << 6), shade * 255, light * 255, lamp * 255], buf.v * 4);
+      const c = (k + turn) & 3;
+      buf.dat.set([layer, shade * 255, light * 255, lamp * 255], buf.v * 4);
+      buf.tex.set([c === 1 || c === 2 ? UV : 0, c >= 2 ? UV : 0], buf.v * 4);
       buf.v++;
     });
     for (const q of [0, 1, 2, 0, 2, 3]) buf.ind[buf.i++] = base + q;
+  };
+  /** Formes faites de boîtes. La texture suit la grille : les motifs continuent d'un bloc à l'autre. */
+  const shape = (x: number, y: number, z: number, i: number, parts: readonly Part[]) => {
+    const def = BLOCKS[pad[i]], buf = bufs[def.pass];
+    for (const { b, tex, glow } of parts) for (let f = 0; f < 6; f++) {
+      const F = FACES[f], a = F.n[0] ? 0 : F.n[1] ? 1 : 2, up = F.n[a] > 0, side = b[up ? a + 3 : a], ni = i + F.n[0] + F.n[2] * P + F.n[1] * PP;
+      if (side === (up ? 16 : 0) && (IS_OPAQUE[pad[ni]] || (f === 3 && y === 0))) continue;
+      // Le haut d'une colonne est en plein ciel même si le bloc qui s'y trouve fait de l'ombre.
+      const light = sky(Math.min(pad.length - 1, (f === 2 ? i : ni) + PP));
+      buf.room();
+      const base = buf.v;
+      for (let k = 0; k < 4; k++) {
+        const cu = k === 1 || k === 2, cv = k >= 2;
+        /** Coordonnée du coin sur chaque axe, en seizièmes. */
+        const q = [0, 1, 2].map(e => (e === a ? side : (F.u[e] ? (F.u[e] > 0) === cu : (F.v[e] > 0) === cv) ? b[e + 3] : b[e]));
+        const px = x + q[0] / 16, py = y + q[1] / 16, pz = z + q[2] / 16;
+        let lamp = glow ? 1 : 0;
+        if (!glow) for (const [lx, ly, lz] of lamps) lamp = Math.max(lamp, 1 - Math.hypot(px + ox - lx, py - ly, pz + oz - lz) / LAMP_REACH);
+        // Position dans la face, depuis son origine et le long de ses axes.
+        const uv = (axis: number[]) => axis.reduce((s, w, e) => s + w * (q[e] - F.o[e] * 16), 0) * (UV / 16);
+        buf.pos.set([px, py, pz], buf.v * 3);
+        buf.dat.set([tex ?? (f === 2 ? def.top : f === 3 ? def.bottom : def.side), F.s * 255, light * 255, lamp * 255], buf.v * 4);
+        buf.tex.set([Math.max(0, Math.min(UV, uv(F.u))), Math.max(0, Math.min(UV, uv(F.v)))], buf.v * 4);
+        buf.v++;
+      }
+      for (const q of [0, 1, 2, 0, 2, 3]) buf.ind[buf.i++] = base + q;
+    }
   };
   /** Ballast et traverses en texture, puis deux files de rail en relief. */
   const rail = (x: number, y: number, z: number, i: number, shape: number) => {
@@ -115,13 +149,14 @@ export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeom
     const i = x + 1 + (z + 1) * P + (y + 1) * PP, id = pad[i];
     if (!id) continue;
     if (IS_RAIL[id]) { rail(x, y, z, i, id - RAIL); continue; }
+    if (IS_SHAPED[id]) { shape(x, y, z, i, drawParts(id, d => pad[i + (d < 4 ? DX[d] + DZ[d] * P : d === 4 ? PP : -PP)])); continue; }
     const def = BLOCKS[id], buf = bufs[def.pass];
     const wet = IS_WATER[id] === 1, low = wet && !IS_WATER[pad[i + PP]];
     for (let f = 0; f < 6; f++) {
       if (f === 3 && y === 0) continue;
       const F = FACES[f], ni = i + F.n[0] + F.n[2] * P + F.n[1] * PP, nb = pad[ni];
       if (IS_OPAQUE[nb] || (def.pass !== 'opaque' && (nb === id || (wet && IS_WATER[nb])))) { if (!(low && f === 2)) continue; }
-      if (wet && nb !== AIR && !IS_RAIL[nb] && f !== 2) continue;
+      if (wet && nb !== AIR && !IS_RAIL[nb] && !IS_SHAPED[nb] && f !== 2) continue;
       const du = F.u[0] + F.u[2] * P + F.u[1] * PP, dv = F.v[0] + F.v[2] * P + F.v[1] * PP;
       const layer = f === 2 ? def.top : f === 3 ? def.bottom : def.side;
       buf.room();
@@ -130,7 +165,7 @@ export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeom
         const cu = k === 1 || k === 2 ? 1 : 0, cv = k >= 2 ? 1 : 0;
         const a = ni + (cu ? du : -du), b = ni + (cv ? dv : -dv), d = a + (cv ? dv : -dv);
         const oa = IS_OPAQUE[pad[a]], ob = IS_OPAQUE[pad[b]], od = IS_OPAQUE[pad[d]];
-        ao[k] = id === LANTERN || wet ? 3 : oa && ob ? 0 : 3 - oa - ob - od;
+        ao[k] = GLOWS[id] || wet ? 3 : oa && ob ? 0 : 3 - oa - ob - od;
         let light = sky(ni), n = 1;
         if (!oa) { light += sky(a); n++; }
         if (!ob) { light += sky(b); n++; }
@@ -138,14 +173,14 @@ export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeom
         const px = x + F.o[0] + F.u[0] * cu + F.v[0] * cv, pz = z + F.o[2] + F.u[2] * cu + F.v[2] * cv;
         let py = y + F.o[1] + F.u[1] * cu + F.v[1] * cv;
         if (low && py > y) py = y + corner(i, px > x ? 1 : -1, pz > z ? 1 : -1);
-        let lamp = id === LANTERN ? 1 : 0;
+        let lamp = GLOWS[id] ? 1 : 0;
         if (!lamp) for (const [lx, ly, lz] of lamps) {
           const q = 1 - Math.hypot(px + ox - lx, py - ly, pz + oz - lz) / LAMP_REACH;
           if (q > lamp) lamp = q;
         }
         const p3 = buf.v * 3, p4 = buf.v * 4;
         buf.pos[p3] = px; buf.pos[p3 + 1] = py; buf.pos[p3 + 2] = pz;
-        buf.dat[p4] = layer | (k << 6);
+        buf.dat[p4] = layer; buf.tex[p4] = cu * UV; buf.tex[p4 + 1] = cv * UV;
         buf.dat[p4 + 1] = AO[ao[k]] * F.s * 255;
         buf.dat[p4 + 2] = (light / n) * 255;
         buf.dat[p4 + 3] = lamp * 255;
@@ -161,6 +196,7 @@ export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeom
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(b.pos.slice(0, b.v * 3), 3));
     g.setAttribute('aData', new THREE.BufferAttribute(b.dat.slice(0, b.v * 4), 4));
+    g.setAttribute('aTex', new THREE.BufferAttribute(b.tex.slice(0, b.v * 4), 4));
     g.setIndex(new THREE.BufferAttribute(b.v < 65536 ? Uint16Array.from(b.ind.subarray(0, b.i)) : b.ind.slice(0, b.i), 1));
     g.boundingSphere = sphere;
     return g;

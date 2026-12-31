@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { Avatar, type Pose } from './avatar';
-import { BLOCKS, IS_RAIL, IS_SOLID, LANTERN, RAIL, TNT, type Pass } from './blocks';
-import { LAMP_REACH, meshChunk } from './mesher';
-import { CS, idx } from './terrain';
+import { BLOCKS, GLOWS, IS_RAIL, IS_SHAPED, RAIL, TNT, type Pass } from './blocks';
+import { LAMP_REACH, meshChunk, UV } from './mesher';
+import { aimParts, itemParts, type Part } from './shapes';
+import { CS } from './terrain';
 import { isSlope } from './rails';
 import { makeTexture } from './textures';
 import { carModel, TrainView } from './trainview';
@@ -19,14 +20,12 @@ const TIMES: Record<TimeOfDay, { zenith: THREE.Color; horizon: THREE.Color; ligh
 };
 
 const VERT = /* glsl */ `
-in vec4 aData;
+in vec4 aData; in vec4 aTex;
 out vec2 vUv; flat out int vLayer; out float vShade; out float vSky; out float vLamp; out vec3 vW;
 uniform float uTime; uniform float uWater;
 void main() {
-  int packed_ = int(aData.x + 0.5);
-  int corner = packed_ >> 6;
-  vLayer = packed_ & 63;
-  vUv = vec2(corner == 1 || corner == 2 ? 1. : 0., corner >= 2 ? 1. : 0.);
+  vLayer = int(aData.x + 0.5);
+  vUv = aTex.xy / ${UV}.;
   vShade = aData.y / 255.; vSky = aData.z / 255.; vLamp = aData.w / 255.;
   vec4 w = modelMatrix * vec4(position, 1.);
   if (uWater > .5 && abs(fract(position.y) - .88) < .004) w.y += (sin(w.x * .9 + uTime * 1.3) + sin(w.z * .7 + uTime)) * .035;
@@ -87,15 +86,28 @@ const BITS = 260;
 interface View { meshes: THREE.Mesh[]; dirty: boolean }
 
 export type Eyes = 'yeux' | 'dos' | 'face';
-/** Cube centré d'un bloc donné, au même format de sommets que les morceaux du monde. */
-function cubeGeometry(id: number, size: number): THREE.BufferGeometry {
-  const b = BLOCKS[id], g = new THREE.BoxGeometry(size, size, size), n = g.getAttribute('normal'), uv = g.getAttribute('uv'), d = new Uint8Array(n.count * 4);
-  for (let i = 0; i < n.count; i++) {
-    const u = uv.getX(i) > 0.5, v = uv.getY(i) > 0.5, corner = v ? (u ? 2 : 3) : u ? 1 : 0;
-    d[i * 4] = (n.getY(i) > 0 ? b.top : n.getY(i) < 0 ? b.bottom : b.side) | (corner << 6);
-    d[i * 4 + 1] = (n.getY(i) > 0 ? 1 : n.getY(i) < 0 ? 0.55 : n.getX(i) ? 0.77 : 0.88) * 255; d[i * 4 + 2] = 255;
+/** Bloc centré, au même format de sommets que les morceaux du monde. */
+function blockGeometry(id: number, size: number): THREE.BufferGeometry {
+  const def = BLOCKS[id], parts: readonly Part[] = itemParts(id), pos: number[] = [], dat: number[] = [], tex: number[] = [], ind: number[] = [];
+  // Une porte est haute de deux cases : on la réduit pour qu'elle tienne dans la main.
+  const top = Math.max(...parts.map(p => p.b[4])), k = size / Math.max(16, top);
+  for (const { b, tex: layer } of parts) {
+    const g = new THREE.BoxGeometry(b[3] - b[0], b[4] - b[1], b[5] - b[2]).translate((b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2);
+    const p = g.getAttribute('position'), n = g.getAttribute('normal'), base = pos.length / 3;
+    for (let i = 0; i < 24; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), nx = n.getX(i), ny = n.getY(i);
+      const u = nx ? (nx > 0 ? 16 - z : z) : ny || n.getZ(i) > 0 ? x : 16 - x, v = ny ? (ny > 0 ? 16 - z : z) : y > 16 || (y === 16 && b[1] >= 16) ? y - 16 : y;
+      pos.push((x - 8) * k, (y - top / 2) * k, (z - 8) * k);
+      dat.push(layer ?? (ny > 0 ? def.top : ny < 0 ? def.bottom : def.side), (ny > 0 ? 1 : ny < 0 ? 0.55 : nx ? 0.77 : 0.88) * 255, 255, 0);
+      tex.push(...[u, v].map(q => Math.max(0, Math.min(16, q)) * (UV / 16)), 0, 0);
+    }
+    for (const i of g.index!.array) ind.push(base + i);
   }
-  g.setAttribute('aData', new THREE.BufferAttribute(d, 4));
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aData', new THREE.BufferAttribute(Uint8Array.from(dat), 4));
+  g.setAttribute('aTex', new THREE.BufferAttribute(Uint8Array.from(tex), 4));
+  g.setIndex(ind);
   return g;
 }
 
@@ -114,7 +126,7 @@ export class WorldView {
   /** Morceaux modifiés depuis la dernière image : refaits une seule fois chacun, même après 200 blocs cassés. */
   private urgent = new Set<number>();
   private charges: THREE.Mesh[] = [];
-  private chargeGeo = cubeGeometry(TNT, 0.98);
+  private chargeGeo = blockGeometry(TNT, 0.98);
   private flash = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 });
   private sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private outline: THREE.LineSegments;
@@ -164,7 +176,7 @@ export class WorldView {
     this.urgent.clear(); this.trains.clear();
     this.world = w; this.idle = false;
     w.onEdit((e, before) => {
-      const cx = e.x >> 4, cz = e.z >> 4, lamp = e.id === LANTERN || before === LANTERN, lx = e.x & 15, lz = e.z & 15;
+      const cx = e.x >> 4, cz = e.z >> 4, lamp = GLOWS[e.id] || GLOWS[before], lx = e.x & 15, lz = e.z & 15;
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
         const touches = (dx === 0 || lx === (dx < 0 ? 0 : 15)) && (dz === 0 || lz === (dz < 0 ? 0 : 15));
         const v = this.views.get(chunkKey(cx + dx, cz + dz));
@@ -250,6 +262,12 @@ export class WorldView {
     if (car) { this.outline.position.set(car.x, car.y + 0.5, car.z); this.outline.scale.set(0.92, 1.04, 1.32); this.outline.rotation.set(car.pitch, car.yaw, 0); return; }
     if (!b) return;
     const h = IS_RAIL[b.id] && !isSlope(b.id - RAIL) ? 0.13 : 1;
+    if (IS_SHAPED[b.id]) {
+      const all = aimParts(b.id, this.world.near(b.x, b.y, b.z)), lo = (a: number) => Math.min(...all.map(p => p.b[a])) / 16, hi = (a: number) => Math.max(...all.map(p => p.b[a + 3])) / 16;
+      this.outline.scale.set(hi(0) - lo(0), hi(1) - lo(1), hi(2) - lo(2));
+      this.outline.position.set(b.x + (lo(0) + hi(0)) / 2, b.y + (lo(1) + hi(1)) / 2, b.z + (lo(2) + hi(2)) / 2);
+      return;
+    }
     this.outline.scale.y = h; this.outline.position.set(b.x + 0.5, b.y + h / 2, b.z + 0.5);
   }
   burst(x: number, y: number, z: number, color: number): void {
@@ -273,7 +291,7 @@ export class WorldView {
   /** Bloc tenu en main par le personnage. */
   hold(id: number): void {
     let g = this.handGeo.get(id);
-    if (!g) this.handGeo.set(id, (g = isCar(id) ? carModel(id) : id === RAIL ? cubeGeometry(id, 0.3).scale(1, 0.12, 1) : cubeGeometry(id, 0.24)));
+    if (!g) this.handGeo.set(id, (g = isCar(id) ? carModel(id) : id === RAIL ? blockGeometry(id, 0.3).scale(1, 0.12, 1) : blockGeometry(id, 0.24)));
     this.avatar.hold(g, isCar(id));
   }
   /**
@@ -290,8 +308,7 @@ export class WorldView {
       const max = eyes === 'dos' ? 4.4 : 3.4, side = eyes === 'dos' ? 0.6 : 0, up = eyes === 'dos' ? 0.3 : -0.2;
       const at = (d: number) => { const k = d / max; return new THREE.Vector3(p.x + back.x * d + right.x * side * k, y + back.y * d + up * k, p.z + back.z * d + right.z * side * k); };
       const clear = (v: THREE.Vector3) => {
-        for (const a of [-0.17, 0.17]) for (const b of [-0.17, 0.17]) for (const c of [-0.17, 0.17]) if (this.world.solid(Math.floor(v.x + a), Math.floor(v.y + b), Math.floor(v.z + c))) return false;
-        return true;
+        return !this.world.blocked(v.x - 0.17, v.y - 0.17, v.z - 0.17, v.x + 0.17, v.y + 0.17, v.z + 0.17);
       };
       while (dist < max && clear(at(dist + 0.1))) dist += 0.1;
       cam.position.copy(at(dist));
@@ -313,7 +330,7 @@ export class WorldView {
     const shown = this.avatar.root.visible, x = Math.floor(p.x), z = Math.floor(p.z), c = this.world.chunks.get(chunkKey(x >> 4, z >> 4));
     if (!shown || !c) return;
     let floor: number | null = null;
-    if (!aboard) for (let y = Math.floor(p.y + 0.01); y > p.y - 7 && y >= 0; y--) if (IS_SOLID[c.data[idx(mod(x), y, mod(z))]]) { floor = y + 1; break; }
+    if (!aboard) floor = this.world.floorUnder(p.x, p.z, p.x, p.z, p.y + 0.01, 7);
     this.avatar.update(dt, p, this.lightAt(p.x, p.y + 1, p.z), floor);
   }
   /** Boule de feu, fumée et débris. */

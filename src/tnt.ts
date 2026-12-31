@@ -1,4 +1,4 @@
-import { AIR, BEDROCK, BLOCKS, BRICKS, COBBLE, IS_RAIL, IS_SOLID, IS_WATER, STONE, TNT } from './blocks';
+import { AIR, BEDROCK, BLOCKS, BRICKS, COBBLE, IS_FREE, IS_WATER, STONE, TNT } from './blocks';
 import type { Vec, World } from './world';
 
 export interface Charge { x: number; y: number; z: number; vx: number; vy: number; vz: number; fuse: number }
@@ -15,7 +15,7 @@ export class Explosives {
   }
 
   update(dt: number): void {
-    const hit = (x: number, y: number, z: number) => this.world.solid(Math.floor(x), Math.floor(y), Math.floor(z));
+    const hit = (x: number, y: number, z: number) => this.world.blocked(x, y, z, x, y, z);
     for (const c of this.charges) {
       c.fuse -= dt;
       const wet = IS_WATER[this.world.get(Math.floor(c.x), Math.floor(c.y), Math.floor(c.z))];
@@ -23,7 +23,7 @@ export class Explosives {
       const nx = c.x + c.vx * dt, nz = c.z + c.vz * dt, ny = c.y + c.vy * dt;
       if (hit(nx + Math.sign(c.vx) * 0.45, c.y, c.z)) c.vx = 0; else c.x = nx;
       if (hit(c.x, c.y, nz + Math.sign(c.vz) * 0.45)) c.vz = 0; else c.z = nz;
-      if (c.vy < 0 && hit(c.x, ny - 0.49, c.z)) { c.y = Math.floor(ny - 0.49) + 1.49; c.vy = 0; c.vx *= 0.8; c.vz *= 0.8; }
+      if (c.vy < 0 && hit(c.x, ny - 0.49, c.z)) { c.y = (this.world.floorUnder(c.x, c.z, c.x, c.z, ny + 0.51, 2) ?? ny - 0.49) + 0.49; c.vy = 0; c.vx *= 0.8; c.vz *= 0.8; }
       else if (c.vy > 0 && hit(c.x, ny + 0.49, c.z)) c.vy = 0;
       else c.y = ny;
     }
@@ -39,7 +39,7 @@ export class Explosives {
     const R = Math.ceil(RADIUS), bx = Math.floor(c.x), by = Math.floor(c.y), bz = Math.floor(c.z), debris: number[] = [];
     for (let y = -R; y <= R; y++) for (let z = -R; z <= R; z++) for (let x = -R; x <= R; x++) {
       const X = bx + x, Y = by + y, Z = bz + z, id = this.world.get(X, Y, Z), d = Math.hypot(X + 0.5 - c.x, Y + 0.5 - c.y, Z + 0.5 - c.z);
-      if (d > RADIUS || (!IS_SOLID[id] && !IS_RAIL[id]) || id === BEDROCK) continue;
+      if (d > RADIUS || IS_FREE[id] || id === BEDROCK) continue;
       if (id === TNT) {
         const k = 4 / Math.max(1, d);
         this.light(X, Y, Z, 0.25 + Math.random() * 0.6, { x: (X + 0.5 - c.x) * k, y: 3 + Math.random() * 3, z: (Z + 0.5 - c.z) * k });
