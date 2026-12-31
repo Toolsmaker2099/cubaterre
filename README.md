@@ -19,6 +19,7 @@ Chaque envoi sur `main` construit le site et le publie sur GitHub Pages (`.githu
 Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est généré par `vite.config.ts` à partir de `sw.template.js`.
 
 ## Eau, TNT, personnage
+- Une mer ou un lac percé par le fond se vide au-dessus du trou (`Fluid.drains`) ; une source posée seule par un joueur reste en place, pour les cascades.
 - `src/fluid.ts` : écoulement (identifiant 13 = source, 16 à 22 = eau courante). À plusieurs, seul celui qui a provoqué l'écoulement le calcule.
 - `src/tnt.ts` : charges allumées et explosions, dégâts appliqués via `World.apply()`. Force et mèche de chaque explosif : `BOMBS` dans `src/blocks.ts`. Une grosse explosion s'étale sur plusieurs images pour ne pas figer un téléphone.
 - `src/drill.ts` : foreuse, galerie de 3 sur 3 (droite, en pente ou puits). Identifiants 200 à 202 : explosifs, 203 : foreuse, 204 à 209 libres.

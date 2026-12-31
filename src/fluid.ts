@@ -7,12 +7,15 @@ const TICK = 0.22, MAX_PER_TICK = 500;
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
 /**
- * Écoulement de l'eau. Une source (niveau 8) reste en place ; l'eau courante (7 à 1) dépend de ses voisines
+ * Écoulement de l'eau. Une source (niveau 8) reste en place, sauf celle d'une mer ou d'un lac percé par le fond,
+ * qui se vide (voir `drains`) ; l'eau courante (7 à 1) dépend de ses voisines
  * et disparaît quand plus rien ne l'alimente. Seules les cases proches d'un changement sont recalculées.
  */
 export class Fluid {
   /** Cases à recalculer, avec le coup du joueur qui en est la cause : l'eau s'annule avec lui. */
   private queue = new Map<string, [number, number, number, Step | null]>();
+  /** Sources voisines d'une source qui vient de se vider : elles partent aussi, même restées seules. */
+  private pulled = new Set<string>();
   private wait = 0;
   constructor(private world: World) {
     world.onEdit((e, before, origin) => {
@@ -24,7 +27,10 @@ export class Fluid {
     });
     // Reprend un écoulement interrompu par la fermeture du jeu ou l'éloignement du joueur.
     world.onLoad(c => world.edits.get(chunkKey(c.cx, c.cz))?.forEach((id, i) => {
-      if (IS_WATER[id]) this.wake(c.cx * CS + (i % CS), Math.floor(i / (CS * CS)), c.cz * CS + (Math.floor(i / CS) % CS));
+      const x = c.cx * CS + (i % CS), y = Math.floor(i / (CS * CS)), z = c.cz * CS + (Math.floor(i / CS) % CS);
+      if (IS_WATER[id]) this.wake(x, y, z);
+      // Lac percé avant que l'eau sache se vider : la source est restée au-dessus du trou.
+      else if (id === AIR && y < SEA && world.get(x, y + 1, z) === WATER) this.add(x, y + 1, z);
     }));
   }
   get pending(): number { return this.queue.size; }
@@ -51,11 +57,23 @@ export class Fluid {
       this.queue.delete(key);
       if (!this.world.chunks.has(chunkKey(x >> 4, z >> 4))) continue;
       const now = this.world.get(x, y, z);
-      if (now === WATER || (now !== AIR && !IS_WATER[now])) continue;
+      const pulled = this.pulled.delete(key);
+      if (now === WATER ? !this.drains(x, y, z, pulled) : now !== AIR && !IS_WATER[now]) continue;
+      if (now === WATER) for (const [a, b] of SIDES) if (this.world.get(x + a, y, z + b) === WATER) this.pulled.add(`${x + a},${y},${z + b}`);
       const next = this.wanted(x, y, z);
       if (next !== now) changes.push([x, y, z, next, step]);
     }
     for (const [x, y, z, id, step] of changes) this.world.history.within(step, () => this.world.apply({ x, y, z, id }));
+  }
+
+  /**
+   * Une source au-dessus du vide se vide-t-elle ? Oui dans une mer ou un lac.
+   * Une source posée seule par un joueur reste, pour faire une cascade.
+   */
+  private drains(x: number, y: number, z: number, pulled: boolean): boolean {
+    const w = this.world, under = w.get(x, y - 1, z);
+    if (y > SEA || under === WATER || (under !== AIR && !IS_WATER[under])) return false;
+    return pulled || w.get(x, y + 1, z) === WATER || SIDES.some(([a, b]) => w.get(x + a, y, z + b) === WATER) || w.terrain.height(x, z) < y;
   }
 
   private wanted(x: number, y: number, z: number): number {
