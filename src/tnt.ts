@@ -1,7 +1,10 @@
 import { AIR, BEDROCK, BLOCKS, BRICKS, COBBLE, IS_FREE, IS_WATER, STONE, TNT } from './blocks';
+import type { Step } from './history';
 import type { Vec, World } from './world';
 
-export interface Charge { x: number; y: number; z: number; vx: number; vy: number; vz: number; fuse: number }
+export interface Charge { x: number; y: number; z: number; vx: number; vy: number; vz: number; fuse: number;
+  /** Coup du joueur qui a allumé la mèche, même par une réaction en chaîne. */
+  step: Step | null }
 const RADIUS = 3.9, FUSE = 3, HARD = new Set([STONE, COBBLE, BRICKS]);
 
 /** TNT allumée : elle quitte la grille, tombe, clignote puis explose. Les dégâts passent par World.apply. */
@@ -11,7 +14,13 @@ export class Explosives {
 
   light(x: number, y: number, z: number, fuse = FUSE, push: Vec = { x: 0, y: 2.5, z: 0 }): void {
     if (this.world.get(x, y, z) !== TNT || !this.world.apply({ x, y, z, id: AIR })) return;
-    this.charges.push({ x: x + 0.5, y: y + 0.5, z: z + 0.5, vx: push.x, vy: push.y, vz: push.z, fuse });
+    this.charges.push({ x: x + 0.5, y: y + 0.5, z: z + 0.5, vx: push.x, vy: push.y, vz: push.z, fuse, step: this.world.history.step });
+  }
+  /** Éteint les mèches d'un coup annulé. Vrai s'il en restait. */
+  cancel(step: Step): boolean {
+    const n = this.charges.length;
+    for (let i = n - 1; i >= 0; i--) if (this.charges[i].step === step) this.charges.splice(i, 1);
+    return this.charges.length < n;
   }
 
   update(dt: number): void {
@@ -31,7 +40,8 @@ export class Explosives {
     for (let n = 0; n < 2; n++) {
       const i = this.charges.findIndex(c => c.fuse <= 0);
       if (i < 0) return;
-      this.explode(this.charges.splice(i, 1)[0]);
+      const c = this.charges.splice(i, 1)[0];
+      this.world.history.within(c.step, () => this.explode(c));
     }
   }
 
