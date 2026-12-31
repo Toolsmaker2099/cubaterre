@@ -22,7 +22,7 @@ export const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, COBBLE = 4, SAND = 5, SNOW
   TRAPDOOR = 161,
   /** + d (côté du mur). */
   LADDER = 177;
-  // Prochain identifiant libre : 181. Les morceaux sont en 16 bits, donc rien n'oblige à s'arrêter à 255.
+  // Prochains identifiants libres : 181 à 199, puis dès 210 (200 à 209 réservés aux explosifs). Les morceaux sont en 16 bits, donc rien n'oblige à s'arrêter à 255.
 
 /** Les douze teintes : nom, accord au masculin et au féminin, couleur. L'ordre est enregistré dans les sauvegardes. */
 export const HUES: { m: string; f: string; color: number }[] = [
