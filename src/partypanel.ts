@@ -1,4 +1,5 @@
 import { partyLink, SAYS, type Party } from './party';
+import { showQr } from './qr';
 
 const $ = (id: string) => document.getElementById(id)!;
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
@@ -27,6 +28,7 @@ export class PartyPanel {
     $('party-send').textContent = linkLabel();
     $('party-close').addEventListener('click', () => this.toggle(false));
     $('party-send').addEventListener('click', () => { if (party.room) void sendLink($('party-send'), party.room.code); });
+    $('party-qr').addEventListener('click', () => { if (party.room) showQr(party.room.code); });
     $('view').addEventListener('pointerdown', () => this.toggle(false));
     addEventListener('keydown', e => { if (this.open && !e.repeat && e.key.toLowerCase() === 'j') { e.preventDefault(); e.stopImmediatePropagation(); this.toggle(false); } }, true);
     addEventListener('keyup', e => { if (this.open && e.code === 'Escape') this.toggle(false); });

@@ -48,7 +48,7 @@ button { cursor: pointer; border: 0; touch-action: manipulation; }
 #party-in { min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; display: grid; gap: 12px; }
 #says { display: grid; grid-template-columns: repeat(auto-fill, minmax(126px, 1fr)); gap: 6px; }
 #party button { font-weight: 800; }
-#says button, #party li button, #party-send { min-height: 46px; padding: 4px 6px; border-radius: 12px; background: #dfeaf0; touch-action: pan-y; }
+#says button, #party li button, #party-send, #party-qr { min-height: 46px; padding: 4px 6px; border-radius: 12px; background: #dfeaf0; touch-action: pan-y; }
 #party-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
 #party-list li { padding: 8px 12px; border-radius: 14px; background: #eaf1f4; display: grid; gap: 4px; }
 #party-list p { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
@@ -59,6 +59,7 @@ button { cursor: pointer; border: 0; touch-action: manipulation; }
 .rights button { margin-left: auto; background: none !important; text-decoration: underline; }
 .sure { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .sure span { flex: 1 1 200px; }
 #party li .danger { background: #b3261e; color: #fff; }
+#party-invite div { display: flex; gap: 8px; } #party-invite button { padding: 4px 12px; }
 #party-invite { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; } #party-invite p { margin: 0; }
 #party-code { font: 700 18px/1.4 ui-monospace, monospace; -webkit-user-select: text; user-select: text; }
 .talking .pad, .talking #cross, .talking #hint, .talking #label, .talking #b-view, .talking #b-pause, .talking #b-map, .talking #ways { display: none; }
@@ -279,3 +280,12 @@ input, textarea, .code { -webkit-user-select: text; user-select: text; }
 #me .note { margin: 12px 0 0; font-size: 14.5px; }
 #me :focus-visible { outline-color: var(--ink); }
 @media (max-width: 700px) and (orientation: portrait) { #me[open] { grid-template: auto minmax(0, 36%) minmax(0, 1fr) / minmax(0, 1fr); } }
+
+/* Fenêtres du QR code, par-dessus le jeu et le menu. */
+.sheet { margin: auto; padding: 16px; border: 0; border-radius: 22px; background: var(--paper); color: var(--ink); width: min(420px, 100vw - 24px); max-height: calc(100dvh - 16px); box-sizing: border-box; overflow: auto; pointer-events: auto; }
+.sheet[open] { display: grid; gap: 10px; justify-items: center; } .sheet::backdrop { background: rgb(16 40 60 / .7); }
+.sheet h2, .sheet p { margin: 0; text-align: center; }
+.sheet canvas { width: min(100%, 100dvh - 190px, 340px); image-rendering: pixelated; border-radius: 12px; }
+.sheet video { width: 100%; max-height: calc(100dvh - 190px); border-radius: 12px; background: #000; object-fit: cover; }
+.sheet b { font: 700 20px/1.4 ui-monospace, monospace; -webkit-user-select: text; user-select: text; }
+.sheet button { min-height: 46px; padding: 0 24px; border-radius: 12px; background: var(--ink); color: var(--paper); font-weight: 800; }

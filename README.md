@@ -27,6 +27,7 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 - `src/avatar.ts` : corps du personnage et animations ; `WorldView.follow()` gère les trois vues.
 
 ## À plusieurs
+- `src/qr.ts` : QR code du lien de la partie, et lecture par la caméra (lecteur de l'appareil, sinon `jsqr`, chargé seulement au besoin).
 - `src/party.ts` : lien avec une partie. Chaque geste est montré tout de suite, envoyé par paquets, puis confirmé ou refusé par le serveur, dont l'ordre fait foi. À chaque connexion, le monde d'ici est remis exactement comme celui du serveur.
 - `src/rules.ts` : autorisations, auteur de chaque bloc et messages échangés. Partagé par le jeu et le serveur ; augmenter `PROTOCOL` si le format change.
 - `src/mateview.ts` : les autres joueurs. `src/partypanel.ts` : messages tout prêts, joueurs, autorisations.
