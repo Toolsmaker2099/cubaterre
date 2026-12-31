@@ -4,7 +4,7 @@ import { AIR, BLOCKS, FLOW, itemOf } from './blocks';
  * Règles du jeu à plusieurs, partagées par le jeu et par le serveur (serveur/partie.ts).
  * Chaque bloc posé garde le numéro de son auteur ; 0 : personne (terrain d'origine, air, eau courante).
  */
-export const PROTOCOL = 2, MAX_PLAYERS = 4, NAME_LONG = 16;
+export const PROTOCOL = 3, MAX_PLAYERS = 4, NAME_LONG = 16;
 /** Longueurs maximales : blocs par envoi, texte d'un panneau. */
 export const MAX_EDITS = 4000, MAX_TEXT = 200;
 /** Voitures dans une partie, et mèches annoncées par envoi. */
@@ -13,7 +13,7 @@ export interface Rights { host: boolean; build: boolean; brk: boolean }
 
 const free = (id: number) => id === AIR || (id >= FLOW && id < FLOW + 7);
 /** Même objet dans un autre état : porte ouverte, lampe éteinte, rail qui tourne. Tout le monde peut s'en servir. */
-const sameThing = (before: number, id: number) => before > 0 && id > 0 && BLOCKS[before]?.item !== undefined && itemOf(before) === itemOf(id);
+export const sameThing = (before: number, id: number) => before > 0 && id > 0 && BLOCKS[before]?.item !== undefined && itemOf(before) === itemOf(id);
 
 /** `before` : bloc remplacé, ou -1 si c'est le terrain d'origine. `owner` : auteur du bloc remplacé. */
 export function mayChange(p: Rights, me: number, before: number, id: number, owner: number): boolean {

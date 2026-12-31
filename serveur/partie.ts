@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { IS_RAIL, TRAIN, WAGON } from '../src/blocks';
 import { CS, H } from '../src/terrain';
-import { cleanName, LIT, MAX_CARS, MAX_EDITS, MAX_LIT, MAX_PLAYERS, MAX_TEXT, mayBlast, mayChange, mayWrite, ownerAfter, PROTOCOL, type NewParty, type Person, type Sign, type ToClient, type ToServer, type WireCar, type WireTrain, type Why } from '../src/rules';
+import { cleanName, LIT, MAX_CARS, MAX_EDITS, MAX_LIT, MAX_PLAYERS, MAX_TEXT, mayBlast, mayChange, mayWrite, ownerAfter, PROTOCOL, sameThing, type NewParty, type Person, type Sign, type ToClient, type ToServer, type WireCar, type WireTrain, type Why } from '../src/rules';
 
 /**
  * Serveur des parties à plusieurs de Cubaterre : un Worker et un Durable Object par partie.
@@ -275,7 +275,7 @@ export class Partie extends DurableObject<Env> {
       if (!mayChange(me, me.id, before, id, owner)) { no.push(x, y, z, before, owner); continue; }
       const to = ownerAfter(me.id, before, id, owner);
       // Le texte part avec son panneau, sauf si c'est le même objet qui change d'état.
-      if (this.texts.has(`${x},${y},${z}`) && id !== before) this.write([x, y, z, '']);
+      if (this.texts.has(`${x},${y},${z}`) && !sameThing(before, id)) this.write([x, y, z, '']);
       cells.set(at, [id, to]); this.dirty.add(key); done.push(x, y, z, id, to);
     }
     for (const s of Array.isArray(m.s) ? m.s.slice(0, 200) : []) {

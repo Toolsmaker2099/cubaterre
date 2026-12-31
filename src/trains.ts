@@ -1,4 +1,4 @@
-import { IS_RAIL, IS_TURBO, TRAIN, WAGON } from './blocks';
+import { DETECTOR, LIFT, IS_RAIL, IS_TURBO, TRAIN, WAGON } from './blocks';
 import { DX, DZ, flipped, isJunction, isSlope, isSwitch, link, railAt, railLength, railPoint, routesOf, SHAPES, switchState, type End } from './rails';
 import { chunkKey, type Vec, type World } from './world';
 
@@ -49,7 +49,7 @@ export class Trains {
   private broken = new Set<string>();
   /** Distance parcourue par chaque voiture, pour les roues. */
   readonly rolled = new WeakMap<Car, number>();
-  constructor(private world: World, private on: { lost(at: Pose3, kind: number): void; coupled(): void; bump(speed: number): void; /** Un train arrive sur un rail turbo. */ turbo(at: Pose3): void; /** Ce morceau du monde est-il affiché ? */ shown(cx: number, cz: number): boolean; /** Un train venu de l'autre branche a basculé l'aiguillage. */ switched(at: Vec): void }) {
+  constructor(private world: World, private on: { lost(at: Pose3, kind: number): void; coupled(): void; bump(speed: number): void; /** Un train arrive sur un rail turbo. */ turbo(at: Pose3): void; /** Ce morceau du monde est-il affiché ? */ shown(cx: number, cz: number): boolean; /** Un train venu de l'autre branche a basculé l'aiguillage. */ switched(at: Vec): void; /** Un train est sur un rail détecteur. */ sensed(at: Vec): void }) {
     world.onEdit((e, before, origin) => { if (origin === 'local' && IS_RAIL[before] && !IS_RAIL[e.id]) this.broken.add(cell(e)); });
   }
   /** Cases sous les trains, refaites à chaque image : un aiguillage occupé est verrouillé. */
@@ -171,6 +171,7 @@ export class Trains {
       if (Math.hypot(at[0] - front[0], at[1] - front[1], at[2] - front[2]) > 0.1) { between = []; this.moved(c.cars[i - 1], -SPACING, undefined, note(between)); }
       seen.push(...between);
     }
+    if (this.mine(c)) for (const s of seen) { const id = this.world.get(s.x, s.y, s.z); if (id >= DETECTOR && id < LIFT) this.on.sensed(s); }
     for (const s of seen) if (!this.locks.has(cell(s))) { this.locks.set(cell(s), { ...s, c }); if (this.mine(c)) this.align(s.x, s.y, s.z, s.shape); }
   }
   private occupyAll(): void { this.locks.clear(); for (const c of this.convoys) if (c.cars.every(k => this.loaded(k))) this.occupy(c); }

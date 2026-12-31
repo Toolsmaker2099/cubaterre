@@ -32,6 +32,8 @@ export class History {
 
   get canUndo(): boolean { return this.done.length > 0; }
   get canRedo(): boolean { return this.undone.length > 0; }
+  /** Un coup est en train d'être annulé ou rétabli : ses suites sont déjà notées, elles ne doivent pas se rejouer. */
+  get replaying(): boolean { return !!this.flipping; }
   get size(): number { return this.total; }
 
   /** Tout ce que `fn` change forme un seul coup. Un coup sans effet n'est pas gardé. */

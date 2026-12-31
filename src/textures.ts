@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BLOCKS, CROSS, HUES, IS_RAIL, IS_TURBO, LAYERS, SWITCH, T, TORCH } from './blocks';
+import { BLOCKS, CROSS, DELAYS, DETECTOR, HUES, IS_RAIL, IS_TURBO, LAYERS, SWITCH, T, TORCH } from './blocks';
 import { rng } from './noise';
 import { itemParts } from './shapes';
 
@@ -165,6 +165,22 @@ function build(): void {
     const edge = 4.7 + 6.3 * (1 - a) ** 1.25;
     return e < 2 ? [244, 238, 220] : e < 3 ? [30, 62, 160] : r < edge ? (r < edge - 1.6 ? [255, 214, 74] : [226, 150, 36]) : mix([42, 96, 232], [58, 118, 250], step(n8(x, y), 3));
   });
+  // Blocs logiques : boîtier bleu, voyant dans un coin, et leur nom. Allumés, le nom et le voyant brillent.
+  const DIGITS: Record<string, string> = { 0: '###|#.#|#.#|#.#|###', 1: '.#.|##.|.#.|.#.|###', 2: '###|..#|###|#..|###', 3: '###|..#|.##|..#|###', 5: '###|#..|###|..#|###', E: '###|#..|##.|#..|###', T: '###|.#.|.#.|.#.|.#.', O: '###|#.#|#.#|#.#|###', U: '#.#|#.#|#.#|#.#|###', S: '.##|#..|.#.|..#|##.' };
+  const logic = (layer: number, word: string, on: boolean, hue: RGB) => {
+    const rows = [0, 1, 2, 3, 4].map(r => [...word].map(c => DIGITS[c].split('|')[r]).join('.')), k = word.length > 2 ? 2 : 3, x0 = Math.floor((S - rows[0].length * k) / 2);
+    paint(layer, (x, y) => {
+      const e = Math.min(x, y, S - 1 - x, S - 1 - y), r = Math.floor((13 + 2.5 * k - y) / k), c = Math.floor((x - x0) / k), dot = Math.hypot(x - 25.5, y - 26) < 2.6;
+      if (e < 2) return e ? [54, 72, 98] : [32, 44, 62];
+      if (dot) return on ? [120, 255, 140] : [64, 74, 84];
+      if (y > 22 && y < 24) return [54, 72, 98];
+      return rows[r]?.[c] === '#' ? (on ? [255, 246, 190] : hue) : on ? mul(hue, 0.62) : mix([44, 60, 84], [52, 70, 96], step(n8(x, y), 3));
+    });
+  };
+  for (const on of [0, 1]) {
+    logic(T.and + on, 'ET', !!on, [90, 190, 255]); logic(T.or + on, 'OU', !!on, [255, 170, 80]);
+    DELAYS.forEach((s, i) => logic(T.timer + 6 * on + i, `${s}S`, !!on, [214, 150, 255]));
+  }
   /** Bois plus foncé, à fil horizontal : barrières, portillons, échelles. */
   const timber = (x: number, y: number): RGB => mix([142, 94, 52], [182, 128, 76], step(n16(x * 0.25, y) * 0.6 + n4(x, y) * 0.4, 5));
   paint(T.timber, timber);
@@ -296,6 +312,7 @@ export function blockIcon(id: number, size = 72): HTMLCanvasElement {
     const bars = (color: string, wide: number) => { q.fillStyle = color; for (const x of [3, 25]) { q.fillRect(x, 0, wide, S); if (id === CROSS) q.fillRect(0, x, S, wide); } };
     if (IS_TURBO[id]) q.drawImage(face(T.turboStraight, 1, 0), 0, 0);
     bars('#5b6272', 4); bars(IS_TURBO[id] ? '#ffc23c' : '#dfe6ee', 2.5);
+    if (id === DETECTOR) { q.fillStyle = '#c23a36'; q.fillRect(10, 6, 12, 20); q.fillStyle = '#e8746a'; q.fillRect(12, 8, 8, 4); }
     if (id === SWITCH) for (const [color, wide, r] of [['#5b6272', 4, 0], ['#ffb04a', 2.5, 0.7]] as const) for (const k of [5, 27]) { q.strokeStyle = color; q.lineWidth = wide; q.beginPath(); q.arc(0, S, k - r, -Math.PI / 2, 0); q.stroke(); }
     g.setTransform((size * 0.48) / S, (size * 0.27) / S, (-size * 0.48) / S, (size * 0.27) / S, size / 2, size * 0.23);
     g.drawImage(top, 0, 0);

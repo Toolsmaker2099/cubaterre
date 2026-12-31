@@ -1,4 +1,5 @@
-import { BAR, BLOCKS, DRILL, LIBRARY, OFFERED, OLD_BAR } from './blocks';
+import { BAR, BLOCKS, CABLE, DRILL, LIBRARY, OFFERED, OLD_BAR } from './blocks';
+import { cableIcon } from './cableview';
 import { drillIcon } from './drillview';
 import type { SavedPlayer } from './storage';
 import { blockIcon } from './textures';
@@ -13,7 +14,7 @@ export interface HotbarHooks {
   allowed(): boolean;
 }
 const $ = (id: string) => document.getElementById(id)!;
-const icon = (id: number) => (isCar(id) ? carIcon(id) : id === DRILL ? drillIcon() : blockIcon(id));
+const icon = (id: number) => (isCar(id) ? carIcon(id) : id === DRILL ? drillIcon() : id === CABLE ? cableIcon() : blockIcon(id));
 const button = (text = '') => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; return b; };
 const press = (list: Iterable<Element>, on: (i: number) => boolean) => [...list].forEach((b, i) => b.setAttribute('aria-pressed', String(on(i))));
 

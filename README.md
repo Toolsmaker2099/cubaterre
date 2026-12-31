@@ -56,10 +56,18 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 
 ## Lumières et objets
 - `src/objects.ts` : torche, bougies, feu de camp, cheminée et conduit, brasero, lampes, lampadaire, guirlande, blocs lumineux, lits, panneaux. Formes, pose (`planObject`), allumage (`flip`) et chute (`watchObjects`).
-- Identifiants 181 à 198 et 210 à 296, état compris. Libres : 199, 297 à 299, 350 à 359 pour les rails, puis dès 360 (200 à 209 aux explosifs, 300 à 339 aux aiguillages). `TOGGLE` donne le même objet allumé ou éteint.
+- Identifiants 181 à 198 et 210 à 296, état compris. Libres : 199, 297 à 299, 350 à 359 pour les rails, puis dès 479 (200 à 209 aux explosifs, 300 à 339 aux aiguillages). `TOGGLE` donne le même objet allumé ou éteint.
 - Une lumière se règle dans `src/blocks.ts` : `glow`, `tint` (couleur dans `TINTS`) et `dim` (plus faible). `lightField` (`src/mesher.ts`) calcule l'éclairage d'un morceau pour un coût qui ne dépend presque pas du nombre de lampes. Comme avant, la lumière traverse les murs.
 - Flammes : `glow: 2` sur une boîte, animée par le shader, donc sans calcul à chaque image. Fumée : douze feux au plus à la fois. Le feu ne brûle rien.
 - Panneaux : le texte est dans `World.signs`, changé seulement par `World.write()`, et sauvegardé dans la fiche du monde (`signs`). `src/signview.ts` n'affiche que les 32 plus proches.
+
+## Mécanismes et câbles
+- `src/machines.ts` : formes, pose, chute et mouvements (identifiants 361 à 477, état compris ; 478 : outil Câble, jamais dans la grille). Le pont-levis, la barrière et l'ascenseur occupent toutes leurs cases dès la pose : bouger ne change que l'état de ces cases, donc rien ne leur barre la route et un visiteur peut s'en servir.
+- `src/circuit.ts` : ce qui relie. Les câbles d'une commande sont rangés avec les textes des panneaux (`World.signs`, préfixe `WIRED`, positions relatives), donc sauvegardés, partagés et annulables sans rien de plus. Un objet suit la commande dès que l'une d'elles est active ; le bloc ET les attend toutes.
+- Seul un changement « local » se propage : à plusieurs, celui qui actionne calcule toutes les suites. Ce qui revient tout seul (bouton, plaque, détecteur, sonnette, minuterie) est surveillé par tous, et repris après `GRACE` secondes si ce joueur est parti.
+- Pendant une annulation (`history.replaying`), rien ne se propage : les suites sont déjà dans le coup.
+- Ascenseur : un bouton l'appelle à son étage, un levier ou un bloc logique le fait monter puis descendre. Cages voisines de même hauteur : elles bougent ensemble.
+- `src/cableview.ts` : câbles affichés avec l'outil en main, verts quand la commande est active.
 
 ## Carte en relief
 - `src/map.ts` : même scène et même moteur que le jeu, avec une autre caméra (`WorldView.mapMode`, `renderMap`). Le monde est en pause pendant qu'elle est ouverte, et l'image n'est redessinée que si quelque chose change.

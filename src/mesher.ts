@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AIR, BLOCKS, GLOWS, IS_OPAQUE, IS_RAIL, IS_SHAPED, IS_WATER, IS_TURBO, LIGHT, T, waterHeight, type Pass } from './blocks';
+import { AIR, BLOCKS, DETECTOR, GLOWS, IS_OPAQUE, IS_RAIL, IS_SHAPED, IS_WATER, IS_TURBO, LIGHT, T, waterHeight, type Pass } from './blocks';
 import { DX, DZ, isCurve, isJunction, isSlope, isSwitch, railPoint, routesOf, SHAPES, signalBoxes, switchState } from './rails';
 import { drawParts, isFlat, type Part } from './shapes';
 import { CS, H, idx } from './terrain';
@@ -210,6 +210,12 @@ export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeom
     // Losanges lumineux entre les rails, un peu au-dessus des traverses.
     if (turbo) quad(bed.map(([px, py, pz]): [number, number, number] => [px, py + 0.02, pz]), isCurve(shape) ? T.turboCurve : T.turboStraight, 1, light, turn, 1);
     metal(x, y, z, shape, light, 0, 1, 0.11, 1, turbo ? T.turboMetal : T.railMetal);
+    // Détecteur : une plaque rouge entre les rails, allumée quand un train passe.
+    const id = pad[i];
+    if (id >= DETECTOR && id < DETECTOR + 20) {
+      const on = id >= DETECTOR + 10, tex = on ? T.signalTurn : T.concrete + 4, lift = 0.07;
+      quad(bed.map(([px, py, pz]): [number, number, number] => [x + 0.5 + (px - x - 0.5) * 0.46, y + (py - y) * 0.46 + (bed.reduce((s, q) => s + q[1] - y, 0) / 4) * 0.54 + lift, z + 0.5 + (pz - z - 0.5) * 0.46]), tex, 1, light, 0, on ? 1 : 0);
+    }
   };
   const ao = [0, 0, 0, 0];
   for (let y = 0; y <= maxY; y++) for (let z = 0; z < CS; z++) for (let x = 0; x < CS; x++) {

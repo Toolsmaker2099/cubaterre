@@ -59,6 +59,8 @@ export class Player {
     }
     return null;
   }
+  /** Monte avec une plateforme dont le dessus vient d'arriver à `floor`. */
+  carry(floor: number): void { if (this.free(this.x, floor + EPS, this.z)) { this.settle(floor); this.vy = 0; this.grounded = true; } }
   /** Sort d'un bloc : à côté si possible, sinon tout en haut. */
   unstick(): void {
     if (this.free(this.x, this.y, this.z)) return;

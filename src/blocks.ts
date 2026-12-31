@@ -51,8 +51,31 @@ export const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, COBBLE = 4, SAND = 5, SNOW
   /** Rails turbo : les dix mêmes formes que RAIL, dans le même ordre (340 à 349). */
   TURBO = 340,
   /** Lieu remarquable : son nom est rangé avec les textes des panneaux et s'affiche sur la carte. */
-  PLACE = 360;
-  // Prochains identifiants libres : 199, 297 à 299, 350 à 359 pour les rails, puis dès 361 (200 à 209 réservés aux explosifs, 300 à 339 aux aiguillages). Les morceaux sont en 16 bits.
+  PLACE = 360,
+  /**
+   * Mécanismes (voir machines.ts et circuit.ts), de 361 à 478. Les commandes d'abord.
+   * Levier : + d (au sol, il penche vers d) ou + 4 + d (contre le mur d) ; + 8 s'il est actif.
+   */
+  LEVER = 361,
+  /** + 0 au sol, ou + 1 + d (côté du mur) ; + 5 si enfoncé. */
+  BUTTON = 377,
+  /** + 1 si enfoncée, ou si elle sonne. */
+  PLATE = 387, BELL = 389,
+  /** + d (vers où il est tourné) + 4 si rouge. */
+  SIGNAL = 391,
+  /** Logique : + 1 si actif. Minuterie : + numéro du délai (DELAYS) + 6 si active. */
+  AND = 399, OR = 401, TIMER = 403,
+  /** Rail détecteur : les dix formes de RAIL, + 10 si un train est dessus. */
+  DETECTOR = 415,
+  /** Ascenseur : + 0 case vide de la cage, + 1 plateforme en bas de la case, + 2 à mi-hauteur. */
+  LIFT = 435,
+  /** Pont-levis : + d + 4 si abaissé (ou présent) ; + 8 pour le tablier couché, + 16 pour le tablier dressé. */
+  BRIDGE = 438,
+  /** Barrière de passage : + d (vers le bout du bras) + 4 si fermée + 8 pour le bras. */
+  BARRIER = 462,
+  /** Outil qui relie une commande à un objet : jamais dans la grille. */
+  CABLE = 478;
+  // Prochains identifiants libres : 199, 297 à 299, 350 à 359 pour les rails, puis dès 479 (200 à 209 réservés aux explosifs, 300 à 339 aux aiguillages). Les morceaux sont en 16 bits.
 
 /** Les douze teintes : nom, accord au masculin et au féminin, couleur. L'ordre est enregistré dans les sauvegardes. */
 export const HUES: { m: string; f: string; color: number }[] = [
@@ -80,8 +103,12 @@ export const T = {
   switchBed: 85, crossBed: 86, signalGo: 87, signalTurn: 88,
   turboStraight: 89, turboCurve: 90, turboMetal: 91,
   place: 92,
+  /** Éteint puis allumé. */
+  and: 93, or: 95,
+  /** Six délais éteints, puis allumés. */
+  timer: 97,
 } as const;
-export const LAYERS = 93;
+export const LAYERS = 109;
 
 export type Pass = 'opaque' | 'cutout' | 'glass' | 'water';
 export interface BlockDef {
@@ -190,6 +217,26 @@ shaped(POST, 6, 'Lampadaire', T.iron, 0x4a4d57, i => ({ glow: i === 2 }));
 shaped(GARLAND, 4, 'Guirlande', T.timber, 0x4f9d45, () => ({ solid: false, glow: true, dim: 24 }));
 HUES.forEach(({ m, color }, i) => { BLOCKS[LIGHT + i] = { ...def(`Bloc lumineux ${m}`, T.light + i, T.light + i, T.light + i, color), glow: true, tint: i + 1 }; });
 
+// ---- Mécanismes ----
+const RED = HUES[4].color;
+shaped(LEVER, 16, 'Levier', T.stone, 0x8490a0, () => ({ solid: false }));
+shaped(BUTTON, 10, 'Bouton', T.stone, RED, () => ({ solid: false }));
+shaped(PLATE, 2, 'Plaque au sol', T.stone, 0x8490a0, () => ({ solid: false }));
+shaped(BELL, 2, 'Sonnette', T.concrete + 6, 0xf4c93c, () => ({ solid: false }));
+shaped(SIGNAL, 8, 'Feu de signalisation', T.iron, 0x4a4d57, i => ({ glow: true, tint: i & 4 ? 5 : 8, dim: 36 }));
+for (let i = 0; i < 2; i++) {
+  BLOCKS[AND + i] = { ...def('Bloc ET', T.and + i, T.and + i, T.and + i, 0x35506e), item: AND };
+  BLOCKS[OR + i] = { ...def('Bloc OU', T.or + i, T.or + i, T.or + i, 0x35506e), item: OR };
+}
+/** Délais de la minuterie, en secondes. L'ordre fait partie des identifiants. */
+export const DELAYS = [1, 2, 3, 5, 10, 30];
+for (let i = 0; i < 12; i++) BLOCKS[TIMER + i] = { ...def('Minuterie', T.timer + i, T.timer + i, T.timer + i, 0x35506e), item: TIMER };
+for (let i = 0; i < 20; i++) BLOCKS[DETECTOR + i] = { ...rail, name: 'Rail détecteur', side: T.concrete + 4, bottom: T.concrete + 4, color: RED, item: DETECTOR };
+shaped(LIFT, 3, 'Ascenseur', T.iron, 0x4a4d57, i => ({ solid: i > 0 }));
+shaped(BRIDGE, 24, 'Pont-levis', T.planks, 0xd09a5c, i => ({ solid: i < 8 || (i & 4) > 0, shade: i < 16 && (i & 4) > 0 }));
+shaped(BARRIER, 16, 'Barrière de passage', T.iron, RED, i => ({ solid: i < 8 || (i & 4) > 0 }));
+BLOCKS[CABLE] = { ...def('Câble', 0, 0, 0, 0xee8130), solid: false, opaque: false };
+
 /** Matière à choisir avant sa variante. `short` : nom de chaque variante sous sa case. */
 export interface Family { name: string; ids: number[]; short: string[] }
 /** Onglet de la bibliothèque : des blocs simples, puis des familles s'il y en a. */
@@ -213,6 +260,11 @@ export const LIBRARY: Tab[] = [
     { name: 'Lits', ids: BEDS.map((_, i) => BED + 8 * i), short: BEDS.map(h => cap(HUES[h].m)) },
     { name: 'Explosifs', ids: [TNT, KEG, SUPER, MEGA], short: [TNT, KEG, SUPER, MEGA].map(id => BLOCKS[id].name) },
   ] },
+  { name: 'Mécanismes', ids: [], families: [
+    { name: 'Commandes', ids: [LEVER, BUTTON, PLATE, DETECTOR, CABLE], short: ['Levier', 'Bouton', 'Plaque au sol', 'Rail détecteur', 'Câble'] },
+    { name: 'Logique', ids: [AND, OR, TIMER, CABLE], short: ['Bloc ET', 'Bloc OU', 'Minuterie', 'Câble'] },
+    { name: 'Machines', ids: [BRIDGE, LIFT, BARRIER, SIGNAL, BELL], short: ['Pont-levis', 'Ascenseur', 'Barrière de passage', 'Feu', 'Sonnette'] },
+  ] },
 ];
 /** Tout ce que le joueur peut mettre dans sa barre. */
 export const OFFERED = new Set(LIBRARY.flatMap(t => [...t.ids, ...(t.families ?? []).flatMap(f => f.ids)]));
@@ -228,12 +280,16 @@ export const itemOf = (id: number): number => BLOCKS[id]?.item ?? id;
 /** Un oui ou non par identifiant ; les numéros non utilisés valent 0. */
 const table = (fn: (b: BlockDef, id: number) => boolean | undefined) => Uint8Array.from({ length: BLOCKS.length }, (_, i) => (BLOCKS[i] && fn(BLOCKS[i], i) ? 1 : 0));
 /** Objets qui ne vont jamais dans la grille. */
-export const IS_ITEM = table((_, id) => id === TRAIN || id === WAGON || id === DRILL);
+export const IS_ITEM = table((_, id) => id === TRAIN || id === WAGON || id === DRILL || id === CABLE);
 export const IS_OPAQUE = table(b => b.opaque);
 export const IS_SOLID = table(b => b.solid);
 export const IS_WATER = table(b => b.pass === 'water');
 export const IS_RAIL = table(b => b.rail);
 export const IS_TURBO = table((_, id) => id >= TURBO && id < TURBO + 10);
+/** Commandes et logique : d'où part un câble. Il est rangé avec les textes des panneaux (`World.signs`). */
+export const IS_SOURCE = table((_, id) => (id >= LEVER && id < BELL) || (id >= AND && id < LIFT));
+/** Commande ou bloc logique en marche. */
+export const IS_ACTIVE = table((_, id) => (id >= LEVER + 8 && id < BUTTON) || (id >= BUTTON + 5 && id < PLATE) || id === PLATE + 1 || id === AND + 1 || id === OR + 1 || (id >= TIMER + 6 && id < DETECTOR) || (id >= DETECTOR + 10 && id < LIFT));
 export const IS_SHAPED = table(b => b.shaped);
 export const IS_FLOOR = table(b => b.floor ?? (b.solid && !b.shaped));
 export const GLOWS = table(b => b.glow);

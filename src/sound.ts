@@ -97,3 +97,22 @@ export function lullaby(): void {
     o.connect(g).connect(ctx!.destination); o.start(at); o.stop(at + 0.9);
   });
 }
+/** Le « ding dong » d'une sonnette. */
+export function ding(distance: number): void {
+  if (!sound.on || !ctx || ctx.state !== 'running' || distance > 48) return;
+  const t = ctx.currentTime, vol = 0.2 / (1 + distance / 8);
+  for (const [at, hz] of [[0, 880], [0.34, 660]]) for (const [m, k] of [[1, 1], [2.76, 0.35]]) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine'; o.frequency.value = hz * m;
+    g.gain.setValueAtTime(0.0001, t); g.gain.setValueAtTime(vol * k, t + at); g.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.9 / m);
+    o.connect(g).connect(ctx.destination); o.start(t + at); o.stop(t + at + 1);
+  }
+}
+/** Un mécanisme lourd qui bouge : pont-levis, barrière. */
+export function rumble(distance: number): void {
+  if (!sound.on || !ctx || ctx.state !== 'running' || distance > 40) return;
+  const t = ctx.currentTime, len = 0.5, o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  o.type = 'sawtooth'; o.frequency.setValueAtTime(70, t); o.frequency.linearRampToValueAtTime(48, t + len); f.type = 'lowpass'; f.frequency.value = 420;
+  g.gain.setValueAtTime(0.22 / (1 + distance / 6), t); g.gain.exponentialRampToValueAtTime(0.001, t + len);
+  o.connect(f).connect(g).connect(ctx.destination); o.start(t); o.stop(t + len);
+}
