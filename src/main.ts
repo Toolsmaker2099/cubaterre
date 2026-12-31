@@ -505,6 +505,7 @@ async function boot(): Promise<void> {
   });
   void worlds.refresh();
   setupPwa($<HTMLButtonElement>('install'), $('install-help'));
+  $('version').textContent = `Version ${__VERSION__}`;
   refreshMenu(); applyRadius();
   if (cloud.code) {
     // On laisse 5 secondes à la version en ligne avant de permettre de jouer, puis on continue sans l'attendre.

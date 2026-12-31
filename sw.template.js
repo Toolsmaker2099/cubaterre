@@ -13,9 +13,10 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || !url.href.startsWith(self.registration.scope)) return;
   if (e.request.mode === 'navigate') {
     // Page : réseau d'abord pour recevoir les mises à jour, copie locale si le réseau manque ou traîne.
+    // « no-cache » : on demande toujours au serveur s'il y a du nouveau, sinon le navigateur garde sa copie dix minutes.
     const local = () => caches.match('./', { cacheName: CACHE });
     const slow = new Promise(r => setTimeout(r, 3000)).then(local);
-    e.respondWith(Promise.race([fetch(e.request).then(r => (r.ok ? r : local().then(l => l || r))), slow.then(r => r || fetch(e.request))]).catch(async () => (await local()) || Response.error()));
+    e.respondWith(Promise.race([fetch(e.request, { cache: 'no-cache' }).then(r => (r.ok ? r : local().then(l => l || r))), slow.then(r => r || fetch(e.request))]).catch(async () => (await local()) || Response.error()));
     return;
   }
   e.respondWith(caches.match(e.request, { cacheName: CACHE, ignoreSearch: true }).then(r => r || fetch(e.request)));

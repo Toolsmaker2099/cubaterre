@@ -140,6 +140,7 @@ dt { font-weight: 850; } dd { margin: 0; }
 .more .danger { background: #b3261e; color: #fff; }
 #install { background: var(--sun); color: #2b1206; }
 #install-help { margin: 14px 0 0; }
+#version { margin: 14px 0 0; font-size: 14px; }
 [hidden] { display: none !important; }
 .card { margin-top: 20px; max-width: 460px; }
 #world-list { margin: 0 0 10px; padding: 0; list-style: none; display: grid; gap: 6px; max-height: 300px; overflow-y: auto; }
