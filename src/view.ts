@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { Avatar, type Pose } from './avatar';
-import { BLOCKS, BOMBS, DRILL, GLOWS, IS_RAIL, IS_SHAPED, RAIL, type Pass } from './blocks';
+import { BLOCKS, BOMBS, DRILL, GLOWS, IS_RAIL, IS_SHAPED, type Pass } from './blocks';
 import { LAMP_REACH, meshChunk, UV } from './mesher';
 import { aimParts, itemParts, type Part } from './shapes';
 import { CS } from './terrain';
 import type { Slice } from './drill';
 import { drillModel } from './drillview';
-import { isSlope } from './rails';
+import { isSlope, routesOf } from './rails';
 import { makeTexture } from './textures';
 import { carModel, TrainView } from './trainview';
 import { isCar } from './trains';
@@ -299,7 +299,7 @@ export class WorldView {
     this.outline.rotation.set(0, 0, 0, 'YXZ'); this.outline.scale.setScalar(1);
     if (car) { this.outline.position.set(car.x, car.y + 0.5, car.z); this.outline.scale.set(0.92, 1.04, 1.32); this.outline.rotation.set(car.pitch, car.yaw, 0); return; }
     if (!b) return;
-    const h = IS_RAIL[b.id] && !isSlope(b.id - RAIL) ? 0.13 : 1;
+    const h = IS_RAIL[b.id] && !isSlope(routesOf(b.id)[0]) ? 0.13 : 1;
     if (IS_SHAPED[b.id]) {
       const all = aimParts(b.id, this.world.near(b.x, b.y, b.z)), lo = (a: number) => Math.min(...all.map(p => p.b[a])) / 16, hi = (a: number) => Math.max(...all.map(p => p.b[a + 3])) / 16;
       this.outline.scale.set(hi(0) - lo(0), hi(1) - lo(1), hi(2) - lo(2));
@@ -341,7 +341,7 @@ export class WorldView {
   /** Bloc tenu en main par le personnage. */
   hold(id: number): void {
     let g = this.handGeo.get(id);
-    if (!g) this.handGeo.set(id, (g = isCar(id) ? carModel(id) : id === DRILL ? drillModel() : id === RAIL ? blockGeometry(id, 0.3).scale(1, 0.12, 1) : blockGeometry(id, 0.24)));
+    if (!g) this.handGeo.set(id, (g = isCar(id) ? carModel(id) : id === DRILL ? drillModel() : IS_RAIL[id] ? blockGeometry(id, 0.3).scale(1, 0.12, 1) : blockGeometry(id, 0.24)));
     this.avatar.hold(g, isCar(id) || id === DRILL ? null : BLOCKS[id].pass === 'glass' ? this.mats.glass : this.mats.cutout);
   }
   /**

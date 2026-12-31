@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BLOCKS, HUES, LAYERS, RAIL, T } from './blocks';
+import { BLOCKS, CROSS, HUES, IS_RAIL, LAYERS, SWITCH, T } from './blocks';
 import { rng } from './noise';
 import { itemParts } from './shapes';
 
@@ -189,6 +189,18 @@ function build(): void {
   };
   paint(T.railStraight, (x, y) => track(x, y, x + 0.5, y / 8));
   paint(T.railCurve, (x, y) => track(x, y, Math.hypot(x + 0.5, y + 0.5), (Math.atan2(y + 0.5, x + 0.5) / (Math.PI / 2)) * 3));
+  /** Deux voies dans une case : les traverses de la première passent dessus, la seconde complète autour. */
+  const both = (p: Px, q: Px): Px => (p[3] === 0 ? q : p);
+  paint(T.switchBed, (x, y) => both(track(x, y, x + 0.5, y / 8), track(x, y, Math.hypot(x + 0.5, y + 0.5), (Math.atan2(y + 0.5, x + 0.5) / (Math.PI / 2)) * 3)));
+  // Au croisement, un plancher de bois porte les quatre files de rail.
+  paint(T.crossBed, (x, y) => {
+    const u = Math.abs(x - 15.5), v = Math.abs(y - 15.5);
+    if (u < 13 && v < 13) return mul(mix([112, 72, 48], [146, 98, 64], step(n16(x, y), 3)), (x + y) % 8 === 0 ? 0.78 : 1);
+    return both(track(x, y, x + 0.5, y / 8), track(x, y, y + 0.5, x / 8));
+  });
+  const signal = (c: RGB) => (x: number, y: number): Px => (frame(x, y) < 1 ? mul(c, 0.7) : c);
+  paint(T.signalGo, signal([52, 226, 104]));
+  paint(T.signalTurn, signal([255, 142, 30]));
   paint(T.railMetal, (x, y) => mix([168, 178, 194], [208, 216, 226], step(n8(x, y), 3)));
   HUES.forEach(({ color }, i) => {
     const base: RGB = [color >> 16, (color >> 8) & 255, color & 255];
@@ -243,10 +255,12 @@ export function blockIcon(id: number, size = 72): HTMLCanvasElement {
     q.putImageData(im, 0, 0);
     return c;
   };
-  if (id === RAIL) {
-    // Un tronçon de voie posé à plat, avec ses deux rails.
+  if (IS_RAIL[id]) {
+    // Un tronçon de voie posé à plat, avec ses rails.
     const top = face(b.top, 1), q = top.getContext('2d')!;
-    for (const x of [3, 25]) { q.fillStyle = '#5b6272'; q.fillRect(x, 0, 4, S); q.fillStyle = '#dfe6ee'; q.fillRect(x, 0, 2.5, S); }
+    const bars = (color: string, wide: number) => { q.fillStyle = color; for (const x of [3, 25]) { q.fillRect(x, 0, wide, S); if (id === CROSS) q.fillRect(0, x, S, wide); } };
+    bars('#5b6272', 4); bars('#dfe6ee', 2.5);
+    if (id === SWITCH) for (const [color, wide, r] of [['#5b6272', 4, 0], ['#ffb04a', 2.5, 0.7]] as const) for (const k of [5, 27]) { q.strokeStyle = color; q.lineWidth = wide; q.beginPath(); q.arc(0, S, k - r, -Math.PI / 2, 0); q.stroke(); }
     g.setTransform((size * 0.48) / S, (size * 0.27) / S, (-size * 0.48) / S, (size * 0.27) / S, size / 2, size * 0.23);
     g.drawImage(top, 0, 0);
     return out;

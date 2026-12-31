@@ -1,22 +1,22 @@
 import './fonts.css';
 import './style.css';
 import * as THREE from 'three';
-import { AIR, BEDROCK, BLOCKS, BOMBS, craterWidth, DOOR, DRILL, GATE, IS_FREE, IS_RAIL, itemOf, KEG, LADDER, MEGA, RAIL, SUPER, TNT, TRAIN, TRAPDOOR, WAGON, WATER } from './blocks';
+import { AIR, BEDROCK, BLOCKS, BOMBS, craterWidth, CROSS, DOOR, DRILL, GATE, IS_FREE, IS_RAIL, itemOf, KEG, LADDER, MEGA, RAIL, SUPER, SWITCH, TNT, TRAIN, TRAPDOOR, WAGON, WATER } from './blocks';
 import { Drill, WAYS } from './drill';
 import { Fluid } from './fluid';
 import { Hotbar } from './hotbar';
 import { Input, type Actions } from './input';
 import { EYE, Player } from './player';
 import { keepStorage, setupPwa } from './pwa';
-import { placeRail, watchRails } from './rails';
+import { flipped, isSwitch, placeJunction, placeRail, watchRails } from './rails';
 import { canOpen, isOpen, plan, solidParts, toggle, watchShapes, type Placed } from './shapes';
-import { boom, chuff, sound, thud, unlockSound, whistle } from './sound';
+import { boom, chuff, clack, sound, thud, unlockSound, whistle } from './sound';
 import { CharacterScreen } from './character';
 import { Cloud } from './cloud';
 import { loadPrefs, local, savePrefs, Store, toEdits, type SavedPlayer } from './storage';
 import { CS, H, type Kind } from './terrain';
 import { Explosives } from './tnt';
-import { isCar, Trains, wrapAngle, type Car } from './trains';
+import { isCar, Trains, wrapAngle, type Ahead, type Car } from './trains';
 import { WorldView, type Eyes, type TimeOfDay } from './view';
 import { chunkKey, World } from './world';
 import { WorldsMenu } from './worldsmenu';
@@ -103,6 +103,7 @@ async function boot(): Promise<void> {
     trains = new Trains(w, {
       lost: (at, kind) => { view.burst(at.x - 0.5, at.y, at.z - 0.5, BLOCKS[kind].color); thud('break'); },
       coupled: () => thud('place'), bump: v => { if (v > 4) thud('break'); },
+      switched: at => clack(Math.hypot(at.x - player.x, at.y - player.y, at.z - player.z)),
     });
     tnt = new Explosives(w, (at, debris, id) => {
       const power = BOMBS[id].radius / BOMBS[TNT].radius, d = Math.hypot(at.x - player.x, at.y - player.y - 1, at.z - player.z);
@@ -193,6 +194,27 @@ async function boot(): Promise<void> {
     if (next.some(touches) && !player.makeRoom()) { applyAll(before); toast('Il n\'y a pas la place : recule un peu.'); return; }
     thud('place');
   };
+  /** Change la voie d'un aiguillage, sauf si un train est dessus. */
+  const flipSwitch = (x: number, y: number, z: number) => {
+    if (trains.busy(x, y, z)) { toast('Un train passe sur l\'aiguillage : il est verrouillé.'); return; }
+    if (world.apply({ x, y, z, id: flipped(world.get(x, y, z)) })) clack();
+  };
+  /** Aiguillage que le train du joueur va prendre, et boutons affichés. */
+  let next: Ahead | null = null, waysShown = '';
+  const showWays = () => {
+    const key = next ? `${next.right}${next.turned}` : '';
+    view.trains.showRoute(trains, next);
+    if (key === waysShown) return;
+    waysShown = key; $('ways').hidden = !next;
+    if (!next) return;
+    const { right, turned } = next;
+    [$('b-left'), $('b-right')].forEach((b, i) => {
+      const side = (i === 1) === right;
+      b.classList.toggle('side', side); b.setAttribute('aria-pressed', String(side === turned));
+      b.querySelector('span')!.textContent = side ? (right ? 'Droite' : 'Gauche') : 'Tout droit';
+      b.querySelector('path')!.setAttribute('d', !side ? 'M12 21V4M5 11l7-7 7 7' : right ? 'M4 21v-6a6 6 0 0 1 6-6h9M14 3l6 6-6 6' : 'M20 21v-6a6 6 0 0 0-6-6H5M10 3 4 9l6 6');
+    });
+  };
   const travel = (back: boolean) => {
     if (!playing) return;
     const h = world.history, had = ride || player.fits(player.x, player.y, player.z), list = back ? h.undo() : h.redo();
@@ -249,8 +271,9 @@ async function boot(): Promise<void> {
     // Toucher une TNT l'allume ; les explosifs plus forts attendent le bouton Allumer ou la touche E.
     if (hit.id in BOMBS && (kind === 'light' || (kind === 'place' && hit.id === TNT && held !== TNT))) { tnt.light(hit.x, hit.y, hit.z); thud('place'); return; }
     if ((kind === 'light' || kind === 'place') && canOpen(hit.id)) { spent = true; useDoor(hit.x, hit.y, hit.z); return; }
+    if (isSwitch(hit.id) && (kind === 'light' || (kind === 'place' && !isCar(held)))) { spent = true; flipSwitch(hit.x, hit.y, hit.z); return; }
     if (kind === 'light') return;
-    if (kind === 'pick') { hotbar.take(IS_RAIL[hit.id] ? RAIL : itemOf(hit.id)); return; }
+    if (kind === 'pick') { hotbar.take(itemOf(hit.id)); return; }
     if (kind === 'break') {
       if (hit.id === BEDROCK) { toast('Le socle ne se casse pas.'); return; }
       if (world.apply({ x: hit.x, y: hit.y, z: hit.z, id: AIR })) { view.burst(hit.x, hit.y, hit.z, BLOCKS[hit.id].color); thud('break'); }
@@ -264,6 +287,16 @@ async function boot(): Promise<void> {
       if (!on) { toast(`${BLOCKS[held].name} : à poser sur un rail.`); return; }
       const done = trains.place(held, on.x, on.y, on.z, player.yaw);
       if (done === 'full') toast('Il y a déjà une voiture ici.'); else { thud('place'); hasEdit(); }
+      return;
+    }
+    if (held === SWITCH || held === CROSS) {
+      // Se pose aussi à la place d'un rail.
+      const on = IS_RAIL[hit.id] ? hit : { x, y, z }, was = world.get(on.x, on.y, on.z);
+      if (was === held || isSwitch(was) || !(IS_RAIL[was] || IS_FREE[was])) return;
+      spent = true;
+      if (trains.busy(on.x, on.y, on.z)) { toast('Un train est sur ce rail.'); return; }
+      const done = placeJunction(world, on.x, on.y, on.z, player.yaw, held);
+      if (done === 'ok') thud('place'); else toast(`${BLOCKS[held].name} : à poser ${done === 'slope' ? 'à plat, pas dans une pente' : 'sur un bloc solide'}.`);
       return;
     }
     if (IS_RAIL[world.get(x, y, z)]) return;
@@ -287,6 +320,7 @@ async function boot(): Promise<void> {
     },
     // Un appel, un coup : tout ce qu'il change s'annule ensemble.
     act: (kind, at) => world.history.run(() => act(kind, at)),
+    steer(side) { if (next && ride && next.turned !== ((side === 1) === next.right)) flipSwitch(next.x, next.y, next.z); },
     toggleFly() { leave(); player.flying = !player.flying; if (player.flying) player.vy = 3; },
     changeView() {
       const next: Record<Eyes, Eyes> = { dos: 'face', face: 'yeux', yeux: 'dos' };
@@ -314,6 +348,8 @@ async function boot(): Promise<void> {
     ...Object.fromEntries([KEG, SUPER, MEGA].map(id => [id, () => `${BLOCKS[id].name} : cratère d'environ ${craterWidth(id)} blocs de large. ${input.touch ? 'Vise-la, touche Allumer' : 'Vise-la, appuie sur E'}, puis éloigne-toi : ${BOMBS[id].fuse} secondes.`.replaceAll('Vise-la', id === KEG ? 'Vise-le' : 'Vise-la')])),
     [DRILL]: () => (input.touch ? 'Garde Casser enfoncé et avance : la foreuse creuse une galerie de 3 sur 3. Regarde vers le bas ou le haut pour une pente.' : 'Garde le clic enfoncé et avance : la foreuse creuse une galerie de 3 sur 3. Regarde vers le bas ou le haut pour une pente.'),
     [RAIL]: () => 'Pose les rails les uns à côté des autres : virages et pentes se font tout seuls.',
+    [SWITCH]: () => `Pose l'aiguillage là où trois rails se rejoignent, ou sur un rail, en te plaçant côté entrée. ${input.touch ? 'Touche-le' : 'Clic droit ou E'} pour changer de voie.`,
+    [CROSS]: () => 'Pose le croisement là où deux voies se coupent.',
     [TRAIN]: () => (input.touch ? 'Pose la locomotive sur un rail, puis touche-la avec un bloc en main pour monter, ou vise-la et touche Monter à bord.' : 'Pose la locomotive sur un rail, vise-la, puis appuie sur E pour monter.'),
     [WAGON]: () => 'Pose le wagon sur un rail, ou vise un train pour l\'accrocher au bout.',
   };
@@ -450,16 +486,17 @@ async function boot(): Promise<void> {
       placeCamera();
       if (!hasGame) { view.camera.position.set(player.x, player.y + EYE + 9, player.z); view.camera.rotation.set(-0.2, player.yaw + drift * 0.03, 0); }
     }
+    next = playing && ride && trains.has(ride) ? trains.ahead(ride) : null; showWays();
     const drilling = playing && hotbar.held === DRILL && !target.car, slice = drilling ? drill.aim(world, player, now) : null, bomb = target.block && target.block.id in BOMBS ? target.block : null;
     if (drilling) view.highlightSlice(slice); else view.highlight(target.block, target.car && trains.pose(target.car));
     const lit = tnt.charges.reduce<(typeof tnt.charges)[number] | null>((a, c) => (a && BOMBS[a.id].radius >= BOMBS[c.id].radius ? a : c), null);
     view.showRange(bomb ? { x: bomb.x + 0.5, y: bomb.y + 0.5, z: bomb.z + 0.5, id: bomb.id } : lit);
     view.trains.sync(trains); view.showCharges(tnt.charges);
-    const use = ride ? 'Descendre' : target.car ? 'Monter à bord' : bomb ? 'Allumer' : target.block && canOpen(target.block.id) ? (isOpen(target.block.id) ? 'Fermer' : 'Ouvrir') : '';
+    const use = ride ? 'Descendre' : target.car ? 'Monter à bord' : bomb ? 'Allumer' : target.block && canOpen(target.block.id) ? (isOpen(target.block.id) ? 'Fermer' : 'Ouvrir') : target.block && isSwitch(target.block.id) ? 'Aiguiller' : '';
     const info = bomb && !ride ? `${BLOCKS[bomb.id].name} : cratère de ${craterWidth(bomb.id)} blocs` : slice && !use ? WAYS[slice.way] : '';
     if (use + info !== useShown) {
       useShown = use + info; $('b-fire').textContent = use;
-      $('hint').textContent = bomb ? (input.touch ? info : `E : allumer. ${info}`) : info || (use === 'Ouvrir' ? 'E : ouvrir' : use === 'Fermer' ? 'E : fermer' : 'E : monter à bord');
+      $('hint').textContent = bomb ? (input.touch ? info : `E : allumer. ${info}`) : info || (use === 'Ouvrir' ? 'E : ouvrir' : use === 'Fermer' ? 'E : fermer' : use === 'Aiguiller' ? 'E : changer de voie' : 'E : monter à bord');
       document.body.classList.toggle('info', !!info);
       document.body.classList.toggle('can-use', !!use); document.body.classList.toggle('riding', use === 'Descendre');
     }

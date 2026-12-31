@@ -5,6 +5,8 @@ export interface Actions {
   /** Point visé en pixels, ou null pour le centre de l'écran. */
   act(kind: 'break' | 'place' | 'pick' | 'light', at: { x: number; y: number } | null): void;
   toggleFly(): void;
+  /** Aiguillage devant le train : voie de gauche (-1) ou de droite (1). */
+  steer(side: -1 | 1): void;
   changeView(): void;
   library(): void;
   /** Annule le dernier coup, ou rétablit le dernier coup annulé. */
@@ -105,6 +107,8 @@ export class Input {
       this.keys.add(e.code);
       if (e.code === 'KeyE') this.on.act('light', this.dragLook ? this.cursor : null);
       if (e.code === 'KeyB') { this.on.library(); return; }
+      if (e.code === 'KeyA' || e.code === 'ArrowLeft') this.on.steer(-1);
+      if (e.code === 'KeyD' || e.code === 'ArrowRight') this.on.steer(1);
       if (e.code === 'KeyV') this.on.changeView();
       if (e.code === 'KeyF') this.on.toggleFly();
       if (e.code === 'Space') { const t = performance.now(); if (t - this.lastSpace < 280) { this.on.toggleFly(); this.lastSpace = 0; } else this.lastSpace = t; }
@@ -240,6 +244,8 @@ export class Input {
     }
     hold($('b-up'), () => { this.held.up = true; }, () => { this.held.up = false; });
     hold($('b-down'), () => { this.held.down = true; }, () => { this.held.down = false; });
+    // Dès que le doigt touche : en roulant, l'aiguillage arrive vite.
+    for (const [id, side] of [['b-left', -1], ['b-right', 1]] as const) $(id).addEventListener('pointerdown', e => { e.preventDefault(); if (this.active) this.on.steer(side); });
     $('b-fire').addEventListener('click', () => this.on.act('light', null));
     $('b-fly').addEventListener('click', () => { if (this.active) this.on.toggleFly(); });
     $('b-view').addEventListener('click', () => { if (this.active) this.on.changeView(); });
