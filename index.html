@@ -35,6 +35,12 @@
     <p class="lead">Un monde entier en blocs. Explore-le, creuse-le, construis ce que tu veux.</p>
     <button id="play" type="button" disabled>Jouer</button>
     <p id="status" role="status">Création du monde</p>
+    <div class="card" id="worlds">
+      <h2>Mes mondes</h2>
+      <ul id="world-list"></ul>
+      <div id="world-new"></div>
+      <div id="online"></div>
+    </div>
   </section>
   <aside>
     <h2>Commandes</h2>
@@ -67,7 +73,7 @@
     <div class="row"><label for="distance">Distance d'affichage</label><output id="distance-v"></output><input id="distance" type="range" min="3" max="14" step="1"></div>
     <div class="row"><label for="sensitivity">Sensibilité de la vue</label><input id="sensitivity" type="range" min="0.3" max="2.5" step="0.1"></div>
     <div class="line"><label for="sound">Sons</label><input id="sound" type="checkbox"></div>
-    <div class="more"><button id="install" type="button" hidden>Installer le jeu</button><button id="full" type="button">Plein écran</button><button id="fresh" type="button">Nouveau monde</button></div>
+    <div class="more"><button id="install" type="button" hidden>Installer le jeu</button><button id="full" type="button">Plein écran</button></div>
     <p id="install-help" hidden></p>
   </aside>
 </div></main>

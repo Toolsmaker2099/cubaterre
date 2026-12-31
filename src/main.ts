@@ -8,7 +8,8 @@ import { EYE, Player } from './player';
 import { keepStorage, setupPwa } from './pwa';
 import { placeRail, watchRails } from './rails';
 import { boom, chuff, sound, thud, unlockSound, whistle } from './sound';
-import { loadPrefs, savePrefs, Store, type SavedPlayer } from './storage';
+import { Cloud } from './cloud';
+import { loadPrefs, local, savePrefs, Store, toEdits, type SavedPlayer } from './storage';
 import { CS, H, SEA } from './terrain';
 import { blockIcon } from './textures';
 import { Explosives } from './tnt';
@@ -16,6 +17,7 @@ import { isCar, Trains, wrapAngle, type Car } from './trains';
 import { carIcon } from './trainview';
 import { WorldView, type Eyes, type TimeOfDay } from './view';
 import { chunkKey, World } from './world';
+import { WorldsMenu } from './worldsmenu';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const FIRST_SEED = 2107, REACH = 7;
@@ -27,35 +29,50 @@ async function boot(): Promise<void> {
   catch (e) { console.error(e); $('status').textContent = "Ce navigateur n'arrive pas à afficher la 3D (WebGL 2). Essaie avec une version récente de Chrome, Firefox, Edge ou Safari."; return; }
 
   const store = await Store.open(), prefs = loadPrefs();
-  const saved = await store.load().catch(e => { console.warn(e); return null; });
-  let world = new World(saved?.seed ?? FIRST_SEED, saved?.edits);
-  let hasGame = !!saved?.player;
-  if (!saved) await store.reset(world.seed).catch(console.warn);
+  type Opened = NonNullable<Awaited<ReturnType<Store['load']>>>;
+  const newest = async (): Promise<Opened | null> => {
+    const rows = await store.list(), last = local.get('monde'), row = rows.find(r => r.id === last) ?? rows[0];
+    return row ? store.load(row.id) : null;
+  };
+  const saved = await newest().catch(e => { console.warn(e); return null; });
+  /** Monde ouvert. `stored` : il existe déjà sur l'appareil ; un monde jamais joué n'est pas enregistré. */
+  let current = { id: saved?.row.id ?? crypto.randomUUID(), name: saved?.row.name ?? 'Mon monde', seed: saved?.row.seed ?? FIRST_SEED, stored: !!saved };
+  let world = new World(current.seed, saved ? toEdits(saved.chunks) : undefined);
+  let hasGame = !!saved?.row.player;
   const player = new Player(world);
-  let slot = saved?.player?.slot ?? 0, playing = false, ready = false, target: { block: ReturnType<World['raycast']>; car: Car | null } = { block: null, car: null };
+  let slot = saved?.row.player?.slot ?? 0, playing = false, ready = false, waiting = '', target: { block: ReturnType<World['raycast']>; car: Car | null } = { block: null, car: null };
 
   // ---- Sauvegarde automatique ----
   const dirty = new Set<number>();
-  let timer = 0, lastSaved = '';
+  let timer = 0, lastSaved = '', trainsEdited = false;
   const snapshot = (): SavedPlayer => ({ x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch, flying: player.flying, slot });
+  const signature = () => JSON.stringify([snapshot(), trains.save()]);
   const save = async () => {
     clearTimeout(timer); timer = 0;
-    const p = snapshot(), cars = trains.save(), sig = JSON.stringify([p, cars]);
-    if (!hasGame || (!dirty.size && sig === lastSaved)) return;
-    const keys = [...dirty]; dirty.clear();
+    const w = current, sig = signature();
+    if (!hasGame || (w.stored && !dirty.size && !trainsEdited && sig === lastSaved)) return;
+    const keys = [...dirty], edited = keys.length > 0 || trainsEdited, create = !w.stored, before = lastSaved;
+    dirty.clear(); trainsEdited = false; w.stored = true; lastSaved = sig;
     const rows = keys.map(k => ({ cx: Math.floor(k / 65536) - 32768, cz: (k % 65536) - 32768, edits: world.edits.get(k)! }));
-    try { await store.save(p, cars, rows); lastSaved = sig; }
-    catch (e) { console.warn(e); keys.forEach(k => dirty.add(k)); toast("La sauvegarde n'a pas fonctionné. L'espace de l'appareil est peut-être plein."); }
+    try {
+      await store.save(w, create, edited, snapshot(), trains.save(), rows);
+      if (create) { local.set('monde', w.id); void worlds.refresh(); }
+      if (edited) cloud.touch();
+    } catch (e) {
+      console.warn(e);
+      if (current === w) { keys.forEach(k => dirty.add(k)); trainsEdited ||= edited; lastSaved = before; if (create) w.stored = false; }
+      toast("La sauvegarde n'a pas fonctionné. L'espace de l'appareil est peut-être plein.");
+    }
   };
   /** Les trains ne sont pas des blocs : on programme leur sauvegarde à part. */
-  const hasEdit = () => { hasGame = true; if (!timer) timer = setTimeout(save, 400); };
+  const hasEdit = () => { hasGame = true; trainsEdited = true; if (!timer) timer = setTimeout(save, 400); };
   const watch = (w: World) => w.onEdit((e, _before, origin) => {
     dirty.add(chunkKey(e.x >> 4, e.z >> 4));
     if (!timer) timer = setTimeout(save, 400);
     if (origin === 'local') hasGame = true;
   });
   setInterval(save, 5000);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { void save(); if (playing) pause(); } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (playing) pause(); else void save(); cloud.push(); } else if (!playing) cloud.refresh(); });
   addEventListener('pagehide', () => void save());
 
   // ---- Monde et point de départ ----
@@ -87,9 +104,22 @@ async function boot(): Promise<void> {
       if (!calm) shake = Math.max(shake, Math.min(1, 6 / (d + 3)));
     });
   };
-  enter(world);
-  if (saved) trains.load(saved.trains);
-  if (saved?.player) { const { slot: _s, ...p } = saved.player; Object.assign(player, p); } else spawn();
+  const settle = (o: Opened | null) => {
+    enter(world);
+    if (o) trains.load(o.row.trains);
+    if (o?.row.player) { const { slot: _s, ...p } = o.row.player; Object.assign(player, { vx: 0, vy: 0, vz: 0 }, p); } else spawn();
+  };
+  settle(saved);
+  /** Change de monde. L'ancien doit déjà être enregistré. Sans `o`, crée un monde neuf. */
+  const show = (o: Opened | null, name = 'Mon monde', seed = Math.floor(Math.random() * 1e9)) => {
+    ready = false; dirty.clear(); trainsEdited = false; clearTimeout(timer); timer = 0;
+    current = o ? { id: o.row.id, name: o.row.name, seed: o.row.seed, stored: true } : { id: crypto.randomUUID(), name, seed, stored: false };
+    hasGame = !!o?.row.player;
+    world = new World(current.seed, o ? toEdits(o.chunks) : undefined);
+    if (o) local.set('monde', current.id);
+    settle(o); select(o?.row.player?.slot ?? 0); refreshMenu(); void worlds.refresh();
+  };
+  const openLatest = async () => { local.set('monde', null); show(await newest()); };
 
   // ---- Actions ----
   const ray = new THREE.Raycaster();
@@ -250,7 +280,8 @@ async function boot(): Promise<void> {
   const refreshMenu = () => { play.textContent = hasGame ? 'Reprendre' : 'Jouer'; };
   function pause(): void {
     if (!playing) return;
-    playing = false; input.stop(); document.body.classList.remove('playing'); refreshMenu(); disarm(); void save();
+    playing = false; input.stop(); document.body.classList.remove('playing'); refreshMenu();
+    void save().then(() => { void worlds.refresh(); cloud.push(); });
   }
   play.addEventListener('click', () => {
     if (!ready) return;
@@ -278,19 +309,36 @@ async function boot(): Promise<void> {
   const full = $('full');
   if (!document.fullscreenEnabled) full.hidden = true;
   full.addEventListener('click', () => { (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => { full.hidden = true; }); });
-  const fresh = $<HTMLButtonElement>('fresh');
-  let armed = false;
-  function disarm(): void { armed = false; fresh.textContent = 'Nouveau monde'; fresh.classList.remove('danger'); }
-  fresh.addEventListener('click', async () => {
-    if (!armed) { armed = true; fresh.textContent = 'Effacer ce monde et en créer un autre ?'; fresh.classList.add('danger'); return; }
-    disarm();
-    ready = false; dirty.clear(); clearTimeout(timer); timer = 0; hasGame = false;
-    const w = new World(Math.floor(Math.random() * 1e9));
-    try { await store.reset(w.seed); } catch (e) { console.warn(e); }
-    enter(w); spawn(); refreshMenu();
+
+  // ---- Mondes et copie en ligne ----
+  const cloud: Cloud = new Cloud(store, {
+    flush: save,
+    hold: id => { if (id !== current.id) return true; if (playing) return false; ready = false; waiting = 'Mise à jour du monde'; return true; },
+    release: async (id, what) => {
+      if (id === current.id) { waiting = ''; if (what === 'replaced') { const o = await store.load(id); if (o) show(o); } else if (what === 'removed') await openLatest(); }
+    },
+    forked: (id, to, name) => {
+      if (id !== current.id) return;
+      current.id = to; current.name = name; local.set('monde', to);
+      toast(`Ce monde a aussi changé sur un autre appareil. Ta version d'ici s'appelle maintenant « ${name} ».`);
+    },
+    changed: () => void worlds.refresh(),
   });
+  const worlds: WorldsMenu = new WorldsMenu(store, cloud, {
+    current: () => current.id,
+    open: async id => { if (id === current.id) return; await save(); const o = await store.load(id); if (o) show(o); },
+    create: async name => { await save(); show(null, name); hasGame = true; await save(); refreshMenu(); },
+    rename: async (id, name) => { if (id === current.id) { current.name = name; if (!current.stored) return; } await store.rename(id, name); cloud.push(); },
+    remove: async id => { if (id === current.id) await save(); await store.remove(id); cloud.push(); if (id === current.id) await openLatest(); },
+  });
+  void worlds.refresh();
   setupPwa($<HTMLButtonElement>('install'), $('install-help'));
   refreshMenu(); applyRadius();
+  if (cloud.code) {
+    // On laisse 5 secondes à la version en ligne avant de permettre de jouer, puis on continue sans l'attendre.
+    waiting = 'Recherche de tes mondes en ligne';
+    void Promise.race([cloud.sync(), new Promise(r => setTimeout(r, 5000))]).then(() => { waiting = ''; });
+  }
 
   // ---- Boucle de jeu ----
   const resize = () => view.resize(innerWidth, innerHeight, auto.ratio);
@@ -304,7 +352,8 @@ async function boot(): Promise<void> {
     if (!ready) {
       const p = view.progress(player.x, player.z);
       $('status').textContent = `Création du monde ${Math.round(p * 100)} %`;
-      if (p >= 1) { ready = true; player.unstick(); $('status').textContent = ''; }
+      if (p >= 1 && waiting) $('status').textContent = waiting;
+      else if (p >= 1) { ready = true; player.unstick(); lastSaved = signature(); $('status').textContent = ''; }
       play.disabled = !ready;
     }
     if (playing) {
@@ -342,6 +391,6 @@ async function boot(): Promise<void> {
     view.render(dt, playing && player.submerged(eye.y, eye.x, eye.z));
   };
   requestAnimationFrame(frame);
-  Object.assign(window, { cubaterre: { get fluid() { return fluid; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0) => placeRail(world, x, y, z, yaw), player, view, input, get world() { return world; }, get ready() { return ready; } } });
+  Object.assign(window, { cubaterre: { get fluid() { return fluid; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0) => placeRail(world, x, y, z, yaw), player, view, input, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
 }
 void boot();
