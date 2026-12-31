@@ -34,6 +34,7 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 - `src/rails.ts` : dix formes de rail (identifiants 23 à 32) et raccords automatiques, posés via `World.apply()`.
 - `src/trains.ts` : convois qui suivent la voie, accrochage, conduite. Les voitures ne sont pas des blocs : elles sont sauvegardées sous la clé `trains`.
 - `src/trainview.ts` : modèles de la locomotive et du wagon, flèche au sol devant un aiguillage.
+- Rail turbo (identifiants 340 à 349, mêmes formes que 23 à 32) : posé par `placeRail(..., TURBO)` ou à la place d'un rail (`convertRail`). Chaque bloc parcouru ajoute `KICK` au carré de la vitesse, jusqu'à `TURBO_MAX` ; l'élan retombe ensuite de `COAST` par seconde. Au-delà de 13 blocs par seconde, `view.stream()` charge le terrain en avant du train, et `lookOut()` ralentit le train si ce terrain n'est pas encore affiché.
 - Jonctions : aiguillage (identifiants 300 à 315, orientation et voie choisie comprises) et croisement (316) ; 317 à 339 libres pour les rails. `routesOf()` donne les voies d'une case, celle qui est choisie en premier.
 - `Trains` note à chaque image les cases sous les trains (`locks`) : un aiguillage occupé ne bascule pas, un train venu de l'autre branche le met dans son sens, et un train s'arrête devant une jonction où un autre passe en travers.
 
@@ -45,7 +46,7 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 
 ## Lumières et objets
 - `src/objects.ts` : torche, bougies, feu de camp, cheminée et conduit, brasero, lampes, lampadaire, guirlande, blocs lumineux, lits, panneaux. Formes, pose (`planObject`), allumage (`flip`) et chute (`watchObjects`).
-- Identifiants 181 à 198 et 210 à 296, état compris. Libres : 199, 297 à 299, puis dès 340 (200 à 209 aux explosifs, 300 à 339 aux aiguillages). `TOGGLE` donne le même objet allumé ou éteint.
+- Identifiants 181 à 198 et 210 à 296, état compris. Libres : 199, 297 à 299, 350 à 359 pour les rails, puis dès 360 (200 à 209 aux explosifs, 300 à 339 aux aiguillages). `TOGGLE` donne le même objet allumé ou éteint.
 - Une lumière se règle dans `src/blocks.ts` : `glow`, `tint` (couleur dans `TINTS`) et `dim` (plus faible). `lightField` (`src/mesher.ts`) calcule l'éclairage d'un morceau pour un coût qui ne dépend presque pas du nombre de lampes. Comme avant, la lumière traverse les murs.
 - Flammes : `glow: 2` sur une boîte, animée par le shader, donc sans calcul à chaque image. Fumée : douze feux au plus à la fois. Le feu ne brûle rien.
 - Panneaux : le texte est dans `World.signs`, changé seulement par `World.write()`, et sauvegardé dans la fiche du monde (`signs`). `src/signview.ts` n'affiche que les 32 plus proches.

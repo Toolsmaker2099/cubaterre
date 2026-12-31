@@ -1,7 +1,7 @@
 import './fonts.css';
 import './style.css';
 import * as THREE from 'three';
-import { AIR, BED, BEDROCK, BEDS, BLOCKS, BOMBS, BRAZIER, CAMPFIRE, CANDLE, craterWidth, CROSS, DOOR, DRILL, FLUE, GATE, HEARTH, IS_FREE, IS_RAIL, itemOf, KEG, LADDER, MEGA, POST, RAIL, SIGN, SUPER, SWITCH, TABLE_LAMP, TNT, TOGGLE, TORCH, TRAIN, TRAPDOOR, WAGON, WATER } from './blocks';
+import { AIR, BED, BEDROCK, BEDS, BLOCKS, BOMBS, BRAZIER, CAMPFIRE, CANDLE, craterWidth, CROSS, DOOR, DRILL, FLUE, GATE, HEARTH, IS_FREE, IS_RAIL, itemOf, KEG, LADDER, MEGA, POST, RAIL, SIGN, SUPER, SWITCH, TABLE_LAMP, TNT, TOGGLE, TORCH, TRAIN, TRAPDOOR, TURBO, WAGON, WATER } from './blocks';
 import { Drill, WAYS } from './drill';
 import { Fluid } from './fluid';
 import { Hotbar } from './hotbar';
@@ -10,9 +10,9 @@ import { bedPair, flip, flueTop, isBed, isFire, isLit, isSign, planObject, touch
 import { WorldMap } from './map';
 import { EYE, Player } from './player';
 import { keepStorage, setupPwa } from './pwa';
-import { flipped, isSwitch, placeJunction, placeRail, watchRails } from './rails';
+import { convertRail, flipped, isSwitch, placeJunction, placeRail, watchRails } from './rails';
 import { canOpen, isOpen, plan, solidParts, toggle, watchShapes, type Placed } from './shapes';
-import { boom, chuff, clack, click, crackle, lullaby, sound, thud, unlockSound, whistle } from './sound';
+import { boom, chuff, clack, click, crackle, lullaby, sound, thud, unlockSound, whistle, whoosh } from './sound';
 import { SignEditor } from './signeditor';
 import { CharacterScreen } from './character';
 import { Cloud } from './cloud';
@@ -109,6 +109,8 @@ async function boot(): Promise<void> {
     trains = new Trains(w, {
       lost: (at, kind) => { view.burst(at.x - 0.5, at.y, at.z - 0.5, BLOCKS[kind].color); thud('break'); },
       coupled: () => thud('place'), bump: v => { if (v > 4) thud('break'); },
+      turbo: at => { view.burst(at.x - 0.5, at.y, at.z - 0.5, BLOCKS[TURBO].color); whoosh(Math.hypot(at.x - player.x, at.y - player.y, at.z - player.z)); },
+      shown: (cx, cz) => view.shows(cx, cz),
       switched: at => clack(Math.hypot(at.x - player.x, at.y - player.y, at.z - player.z)),
     });
     tnt = new Explosives(w, (at, debris, id) => {
@@ -180,7 +182,8 @@ async function boot(): Promise<void> {
     puffAt += v * dt;
   };
   const steam = () => {
-    if (puffAt < 1.1) return;
+    // À grande vitesse, des bouffées plus espacées : pas plus d'une douzaine par seconde.
+    if (puffAt < Math.max(1.1, ride ? Math.abs(trains.speed(ride)) * 0.085 : 0)) return;
     puffAt = 0;
     for (const c of trains.cars) if (c.kind === TRAIN && trains.loaded(c) && Math.abs(trains.speed(c)) > 0.3) {
       const p = trains.pose(c), f = 0.44;
@@ -350,10 +353,12 @@ async function boot(): Promise<void> {
       if (done === 'ok') thud('place'); else toast(`${BLOCKS[held].name} : à poser ${done === 'slope' ? 'à plat, pas dans une pente' : 'sur un bloc solide'}.`);
       return;
     }
+    // Un rail turbo se pose aussi sur un rail déjà là, et un rail ordinaire l'enlève : la forme ne change pas.
+    if ((held === RAIL || held === TURBO) && convertRail(world, hit.x, hit.y, hit.z, held)) { thud('place'); return; }
     if (IS_RAIL[world.get(x, y, z)]) return;
-    if (held === RAIL) {
+    if (held === RAIL || held === TURBO) {
       if (!IS_FREE[world.get(x, y, z)]) return;
-      if (placeRail(world, x, y, z, player.yaw)) thud('place'); else toast('Un rail se pose sur un bloc solide.');
+      if (placeRail(world, x, y, z, player.yaw, held)) thud('place'); else toast('Un rail se pose sur un bloc solide.');
       return;
     }
     if (held === WATER) { if (IS_FREE[world.get(x, y, z)] && world.apply({ x, y, z, id: held })) thud('place'); return; }
@@ -382,7 +387,7 @@ async function boot(): Promise<void> {
     },
     zoom: k => { if (playing) zoomBy(k); },
     library: () => hotbar.toggle(true),
-    map: () => { if (!playing || asleep || writer.open || hotbar.open) return; $('toast').classList.remove('show'); view.stream(player.x, player.z, 30); map.show(world); },
+    map: () => { if (!playing || asleep || writer.open || hotbar.open) return; $('toast').classList.remove('show'); view.stream(player.x + scoutX, player.z + scoutZ, 30); map.show(world); },
     undo: () => travel(true),
     redo: () => travel(false),
     slot: n => hotbar.select(n),
@@ -404,6 +409,7 @@ async function boot(): Promise<void> {
     ...Object.fromEntries([KEG, SUPER, MEGA].map(id => [id, () => `${BLOCKS[id].name} : cratère d'environ ${craterWidth(id)} blocs de large. ${input.touch ? 'Vise-la, touche Allumer' : 'Vise-la, appuie sur E'}, puis éloigne-toi : ${BOMBS[id].fuse} secondes.`.replaceAll('Vise-la', id === KEG ? 'Vise-le' : 'Vise-la')])),
     [DRILL]: () => (input.touch ? 'Garde Casser enfoncé et avance : la foreuse creuse une galerie de 3 sur 3. Regarde vers le bas ou le haut pour une pente.' : 'Garde le clic enfoncé et avance : la foreuse creuse une galerie de 3 sur 3. Regarde vers le bas ou le haut pour une pente.'),
     [RAIL]: () => 'Pose les rails les uns à côté des autres : virages et pentes se font tout seuls.',
+    [TURBO]: () => 'Le rail turbo lance le train qui roule dessus. Pose-le comme un rail, ou sur un rail déjà là. Mets-en plusieurs à la suite pour aller plus vite.',
     [SWITCH]: () => `Pose l'aiguillage là où trois rails se rejoignent, ou sur un rail, en te plaçant côté entrée. ${input.touch ? 'Touche-le' : 'Clic droit ou E'} pour changer de voie.`,
     [CROSS]: () => 'Pose le croisement là où deux voies se coupent.',
     [TRAIN]: () => (input.touch ? 'Pose la locomotive sur un rail, puis touche-la avec un bloc en main pour monter, ou vise-la et touche Monter à bord.' : 'Pose la locomotive sur un rail, vise-la, puis appuie sur E pour monter.'),
@@ -509,7 +515,7 @@ async function boot(): Promise<void> {
   // ---- Boucle de jeu ----
   const resize = () => view.resize(innerWidth, innerHeight, auto.ratio);
   addEventListener('resize', resize); resize();
-  let last = performance.now(), slow = { t: 0, n: 0 }, drift = 0;
+  let last = performance.now(), slow = { t: 0, n: 0 }, drift = 0, scoutX = 0, scoutZ = 0;
   let useShown = '';
   const useOf = (id: number) => (canOpen(id) ? (isOpen(id) ? 'Fermer' : 'Ouvrir') : isBed(id) ? 'Dormir' : isSign(id) ? 'Écrire' : isSwitch(id) ? 'Aiguiller' : TOGGLE[id] ? (isLit(id) ? 'Éteindre' : 'Allumer') : '');
   const undoButton = $('b-undo'), redoButton = $('b-redo');
@@ -520,7 +526,10 @@ async function boot(): Promise<void> {
     // L'écran « Mon personnage » cache tout le monde : inutile de le dessiner derrière.
     if (ready && character.open) return;
     if (map.open) { map.frame(dt); return; }
-    view.stream(player.x, player.z, ready ? (input.touch ? 5 : 7) : 24, tnt.busy);
+    // Au-delà de l'allure normale, on charge d'abord le terrain vers lequel le train fonce.
+    const rush = ride && playing ? Math.max(0, Math.min(1, (Math.abs(trains.speed(ride)) - 13) / 7)) * 28 : 0, way = rush && ride ? trains.heading(ride) : { x: 0, z: 0 }, ease = 1 - Math.exp(-dt * 2);
+    scoutX += (way.x * rush - scoutX) * ease; scoutZ += (way.z * rush - scoutZ) * ease;
+    view.stream(player.x + scoutX, player.z + scoutZ, ready ? (input.touch ? 5 : 7) : 24, tnt.busy);
     if (!ready) {
       const p = view.progress(player.x, player.z);
       $('status').textContent = `Création du monde ${Math.round(p * 100)} %`;
@@ -577,6 +586,6 @@ async function boot(): Promise<void> {
     view.render(dt, playing && player.submerged(eye.y, eye.x, eye.z));
   };
   requestAnimationFrame(frame);
-  Object.assign(window, { cubaterre: { hotbar, map, get fluid() { return fluid; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0) => placeRail(world, x, y, z, yaw), player, view, input, writer, setTime, get asleep() { return asleep; }, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
+  Object.assign(window, { cubaterre: { hotbar, map, get fluid() { return fluid; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0, kind = RAIL) => placeRail(world, x, y, z, yaw, kind), player, view, input, writer, setTime, get asleep() { return asleep; }, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
 }
 void boot();

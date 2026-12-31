@@ -1,4 +1,4 @@
-import { TRAIN, WAGON } from './blocks';
+import { IS_TURBO, TRAIN, WAGON } from './blocks';
 import { DX, DZ, flipped, isJunction, isSlope, isSwitch, link, railAt, railLength, railPoint, routesOf, SHAPES, switchState, type End } from './rails';
 import { chunkKey, type Vec, type World } from './world';
 
@@ -6,7 +6,7 @@ import { chunkKey, type Vec, type World } from './world';
 interface Spot { x: number; y: number; z: number; head: number; tail: number; s: number }
 export interface Car extends Spot { kind: number; /** Tournée dans l'autre sens que le convoi. */ rev: boolean }
 export interface Pose3 { x: number; y: number; z: number; yaw: number; pitch: number }
-interface Convoy { cars: Car[]; v: number }
+interface Convoy { cars: Car[]; v: number; /** Lancé par un rail turbo : au-dessus de son allure normale, il ne ralentit que doucement. */ boost?: boolean }
 /** Case occupée par un convoi, et voie qu'il y suit. */
 interface Lock { x: number; y: number; z: number; shape: number; c: Convoy }
 const cell = (p: { x: number; y: number; z: number }) => `${p.x},${p.y},${p.z}`;
@@ -18,6 +18,12 @@ export type SavedCar = [kind: number, x: number, y: number, z: number, head: num
 /** `REACH` : longueur du train devant et derrière le centre des voitures de bout ; plus petit que HALF, pour qu'un train arrêté devant une jonction la laisse libre. */
 const REACH = 0.49;
 const SPACING = 1.32, HALF = 0.5, TOP = 0.11, AXLE = 0.36;
+/** Allures en blocs par seconde (normale, rapide, la plus haute en turbo) et freins. */
+const CRUISE = 8, FAST = 13, TURBO_MAX = 24, BRAKE = 11;
+/** Élan donné par un bloc de rail turbo, ajouté au carré de la vitesse : un seul se sent, une dizaine à la suite lance à fond. */
+const KICK = 70, COAST = 1.6;
+/** Plus long trajet fait d'un coup : jamais assez pour sauter par-dessus un autre train. */
+const STRIDE = 0.5;
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 export const isCar = (id: number) => id === TRAIN || id === WAGON;
 
@@ -29,7 +35,7 @@ export class Trains {
   private convoys: Convoy[] = [];
   /** Distance parcourue par chaque voiture, pour les roues. */
   readonly rolled = new WeakMap<Car, number>();
-  constructor(private world: World, private on: { lost(at: Pose3, kind: number): void; coupled(): void; bump(speed: number): void; /** Un train venu de l'autre branche a basculé l'aiguillage. */ switched(at: Vec): void }) {}
+  constructor(private world: World, private on: { lost(at: Pose3, kind: number): void; coupled(): void; bump(speed: number): void; /** Un train arrive sur un rail turbo. */ turbo(at: Pose3): void; /** Ce morceau du monde est-il affiché ? */ shown(cx: number, cz: number): boolean; /** Un train venu de l'autre branche a basculé l'aiguillage. */ switched(at: Vec): void }) {}
   /** Cases sous les trains, refaites à chaque image : un aiguillage occupé est verrouillé. */
   private locks = new Map<string, Lock>();
 
@@ -57,8 +63,9 @@ export class Trains {
   /**
    * Avance (ou recule) de `ds`. Renvoie la distance réellement parcourue.
    * `by` : convoi qui avance, arrêté devant une jonction où un autre passe en travers. `enter` : appelé dans chaque nouvelle case, renvoie vrai pour arrêter.
+   * `meter` : additionne la distance parcourue sur des rails turbo.
    */
-  private advance(p: Spot, ds: number, by?: Convoy, enter?: (p: Spot) => boolean | void): number {
+  private advance(p: Spot, ds: number, by?: Convoy, enter?: (p: Spot) => boolean | void, meter?: { turbo: number }): number {
     let left = Math.abs(ds), done = 0;
     const fwd = ds > 0;
     for (let guard = 0; guard < 64; guard++) {
@@ -68,6 +75,7 @@ export class Trains {
       p.head = q.head.d; p.tail = q.tail.d; p.s = Math.min(len, Math.max(0, p.s));
       const room = fwd ? len - p.s : p.s, go = Math.min(room, left);
       p.s += fwd ? go : -go; left -= go; done += go;
+      if (meter && IS_TURBO[this.world.get(p.x, p.y, p.z)]) meter.turbo += go;
       if (left <= 1e-9) return done;
       const n = link(this.world, p.x, p.y, p.z, fwd ? q.head : q.tail);
       // Il faut deux blocs de haut pour passer.
@@ -86,7 +94,7 @@ export class Trains {
     const [x, y, z] = railPoint(q.tail, q.head, Math.min(1, Math.max(0, p.s / railLength(q.shape))));
     return [p.x + x, p.y + y + TOP, p.z + z];
   }
-  private moved(p: Spot, ds: number, by?: Convoy, enter?: (p: Spot) => boolean | void): [Spot, number] { const c = { x: p.x, y: p.y, z: p.z, head: p.head, tail: p.tail, s: p.s }; return [c, this.advance(c, ds, by, enter)]; }
+  private moved(p: Spot, ds: number, by?: Convoy, enter?: (p: Spot) => boolean | void, meter?: { turbo: number }): [Spot, number] { const c = { x: p.x, y: p.y, z: p.z, head: p.head, tail: p.tail, s: p.s }; return [c, this.advance(c, ds, by, enter, meter)]; }
 
   // ---- Aiguillages et croisements ----
   /** Un autre convoi occupe cette jonction sur l'autre voie. */
@@ -145,6 +153,11 @@ export class Trains {
     const f = this.point(this.moved(car, AXLE)[0]), r = this.point(this.moved(car, -AXLE)[0]);
     const k = car.rev ? -1 : 1, dx = (f[0] - r[0]) * k, dy = (f[1] - r[1]) * k, dz = (f[2] - r[2]) * k;
     return { x: (f[0] + r[0]) / 2, y: (f[1] + r[1]) / 2, z: (f[2] + r[2]) / 2, yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(dy, Math.hypot(dx, dz)) };
+  }
+  /** Direction dans laquelle le convoi de cette voiture avance, au sol. */
+  heading(car: Car): { x: number; z: number } {
+    const p = this.pose(car), k = (car.rev ? -1 : 1) * Math.sign(this.speed(car));
+    return { x: -Math.sin(p.yaw) * k, z: -Math.cos(p.yaw) * k };
   }
   loaded(car: Spot): boolean { return this.world.chunks.has(chunkKey(car.x >> 4, car.z >> 4)); }
 
@@ -266,23 +279,47 @@ export class Trains {
       for (const k of c.cars) { const q = this.ends(k)!; slope += q.head.up ? -1 : q.tail.up ? 1 : 0; }
       const pull = (slope / c.cars.length) * 5, powered = c.cars.some(k => k.kind === TRAIN);
       if (loco && Math.abs(drive) > 0.1) {
-        const want = drive * (loco.rev ? -1 : 1) * (fast ? 13 : 8), braking = want * c.v < 0;
-        c.v += Math.max(-1, Math.min(1, (want - c.v) * 2)) * (braking ? 11 : 4.5) * dt;
+        const want = drive * (loco.rev ? -1 : 1) * (fast ? FAST : CRUISE), braking = want * c.v < 0;
+        if (braking || Math.abs(c.v) <= Math.abs(want)) c.boost = false;
+        // Après un rail turbo, l'élan se perd doucement.
+        if (c.boost) c.v -= Math.sign(c.v) * Math.min(Math.abs(c.v) - Math.abs(want), COAST * dt);
+        else c.v += Math.max(-1, Math.min(1, (want - c.v) * 2)) * (braking ? BRAKE : 4.5) * dt;
       } else {
         // Sans conducteur, la locomotive serre les freins ; un wagon seul peut descendre une pente.
+        const top = Math.max(FAST, Math.abs(c.v));
         if (!powered) c.v += pull * dt;
-        const drag = (powered ? (loco ? 1.6 : 5) : 0.7) * dt;
+        const drag = (powered ? (loco ? COAST : 5) : 0.7) * dt;
         c.v = Math.abs(c.v) <= drag && (powered || !pull) ? 0 : c.v - Math.sign(c.v) * Math.min(Math.abs(c.v), drag);
-        c.v = Math.max(-13, Math.min(13, c.v));
+        c.v = Math.max(-top, Math.min(top, c.v));
       }
-      if (c.v) this.roll(c, c.v * dt);
+      if (c.v) this.lookOut(c, !!loco);
+      const way = c.v * dt, n = Math.ceil(Math.abs(way) / STRIDE), meter = { turbo: 0 };
+      for (let i = 0; i < n && c.v && this.convoys.includes(c); i++) this.roll(c, way / n, meter);
+      // Le turbo pousse dans le sens de la marche. Il n'agit ni contre les freins, ni sur une locomotive que personne ne conduit.
+      const held = loco ? drive * (loco.rev ? -1 : 1) * c.v < 0 && Math.abs(drive) > 0.1 : powered;
+      if (!meter.turbo || held || !c.v) { if (!meter.turbo) this.onTurbo.delete(c); continue; }
+      if (!this.onTurbo.has(c)) { this.onTurbo.add(c); this.on.turbo(this.pose(c.v > 0 ? c.cars[0] : c.cars[c.cars.length - 1])); }
+      if (Math.abs(c.v) < TURBO_MAX) c.v = Math.sign(c.v) * Math.min(TURBO_MAX, Math.sqrt(c.v * c.v + KICK * meter.turbo));
+      c.boost = true;
     }
   }
-  private roll(c: Convoy, ds: number): void {
+  /** Convois dont la tête est sur un rail turbo. */
+  private onTurbo = new WeakSet<Convoy>();
+  /** Ralentit à temps si la voie continue là où le monde n'est pas encore chargé, ou pas encore affiché devant le joueur. */
+  private lookOut(c: Convoy, ridden: boolean): void {
+    const fwd = c.v > 0, v = Math.abs(c.v), from = fwd ? c.cars[0] : c.cars[c.cars.length - 1];
+    const missing = (x: number, z: number) => !this.world.chunks.has(chunkKey(x >> 4, z >> 4)) || (ridden && !this.on.shown(x >> 4, z >> 4));
+    let hidden = false;
+    // On s'arrête à la première case du morceau qui manque.
+    const [end, got] = this.moved(from, (fwd ? 1 : -1) * ((v * v) / (2 * BRAKE) + 3), undefined, p => (hidden = missing(p.x, p.z)));
+    if (!hidden) { const d = fwd ? end.head : end.tail; hidden = missing(end.x + DX[d], end.z + DZ[d]); }
+    if (hidden) c.v = Math.sign(c.v) * Math.min(v, Math.sqrt(2 * BRAKE * Math.max(0, got - 1)));
+  }
+  private roll(c: Convoy, ds: number, meter?: { turbo: number }): void {
     const back = ds < 0, want = Math.abs(ds), sign = back ? -1 : 1;
     const lead = back ? c.cars[c.cars.length - 1] : c.cars[0];
     const go = Math.max(0, Math.min(want, this.moved(lead, sign * (want + HALF), c)[1] - HALF));
-    const next = c.cars.map(k => this.moved(k, sign * go));
+    const next = c.cars.map(k => this.moved(k, sign * go, undefined, undefined, k === lead ? meter : undefined));
     if (go < 1e-6 || next.some(([, got]) => got < go - 1e-6)) { this.stop(c); return; }
     c.cars.forEach((k, i) => { Object.assign(k, next[i][0]); this.rolled.set(k, (this.rolled.get(k) ?? 0) + sign * go * (k.rev ? -1 : 1)); });
     if (back) this.flip(c);

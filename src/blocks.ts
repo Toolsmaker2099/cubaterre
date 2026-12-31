@@ -47,8 +47,10 @@ export const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, COBBLE = 4, SAND = 5, SNOW
   /** Aiguillage, 16 identifiants : + d (côté de l'entrée) + 4 si la voie déviée part à droite + 8 si elle est choisie. */
   SWITCH = 300,
   /** Croisement : deux voies droites qui se coupent. */
-  CROSS = 316;
-  // Prochains identifiants libres : 199, 297 à 299, puis dès 340 (200 à 209 réservés aux explosifs, 300 à 339 aux aiguillages). Les morceaux sont en 16 bits.
+  CROSS = 316,
+  /** Rails turbo : les dix mêmes formes que RAIL, dans le même ordre (340 à 349). */
+  TURBO = 340;
+  // Prochains identifiants libres : 199, 297 à 299, 350 à 359 pour les rails, puis dès 360 (200 à 209 réservés aux explosifs, 300 à 339 aux aiguillages). Les morceaux sont en 16 bits.
 
 /** Les douze teintes : nom, accord au masculin et au féminin, couleur. L'ordre est enregistré dans les sauvegardes. */
 export const HUES: { m: string; f: string; color: number }[] = [
@@ -74,8 +76,9 @@ export const T = {
   light: 70,
   kegSide: 82, superSide: 83, megaSide: 84,
   switchBed: 85, crossBed: 86, signalGo: 87, signalTurn: 88,
+  turboStraight: 89, turboCurve: 90, turboMetal: 91,
 } as const;
-export const LAYERS = 89;
+export const LAYERS = 92;
 
 export type Pass = 'opaque' | 'cutout' | 'glass' | 'water';
 export interface BlockDef {
@@ -138,6 +141,7 @@ const rail: BlockDef = { ...def('Rail', T.railStraight, T.railMetal, T.railMetal
 for (let i = 0; i < 10; i++) BLOCKS[RAIL + i] = rail;
 for (let i = 0; i < 16; i++) BLOCKS[SWITCH + i] = { ...rail, name: 'Aiguillage', top: T.switchBed, item: SWITCH };
 BLOCKS[CROSS] = { ...rail, name: 'Croisement', top: T.crossBed, item: CROSS };
+for (let i = 0; i < 10; i++) BLOCKS[TURBO + i] = { ...rail, name: 'Rail turbo', side: T.turboMetal, bottom: T.turboMetal, color: 0x46d8f4, item: TURBO };
 BLOCKS[TRAIN] = { ...def('Locomotive', 0, 0, 0, 0x2c5f8a), solid: false, opaque: false };
 BLOCKS[WAGON] = { ...def('Wagon', 0, 0, 0, 0xb67a4c), solid: false, opaque: false };
 HUES.forEach(({ m, f, color }, i) => {
@@ -199,7 +203,7 @@ export const LIBRARY: Tab[] = [
   ] },
   { name: 'Couleurs', ids: [], families: [hues('Laine', WOOL, 'f'), hues('Béton', CONCRETE, 'm'), hues('Verre coloré', STAINED, 'm'), hues('Lumineux', LIGHT, 'm')] },
   { name: 'Objets', ids: [], families: [
-    { name: 'Divers', ids: [RAIL, SWITCH, CROSS, TRAIN, WAGON, DRILL, SIGN], short: ['Rail', BLOCKS[SWITCH].name, BLOCKS[CROSS].name, 'Locomotive', 'Wagon', BLOCKS[DRILL].name, 'Panneau'] },
+    { name: 'Divers', ids: [RAIL, TURBO, SWITCH, CROSS, TRAIN, WAGON, DRILL, SIGN], short: ['Rail', BLOCKS[TURBO].name, BLOCKS[SWITCH].name, BLOCKS[CROSS].name, 'Locomotive', 'Wagon', BLOCKS[DRILL].name, 'Panneau'] },
     { name: 'Lumières', ids: [TORCH, LANTERN, CANDLE, TABLE_LAMP, HANGING_LAMP, POST, GARLAND], short: ['Torche', 'Lanterne', 'Bougie', 'Lampe à poser', 'Lampe suspendue', 'Lampadaire', 'Guirlande'] },
     { name: 'Feux', ids: [CAMPFIRE, HEARTH, FLUE, BRAZIER], short: ['Feu de camp', 'Cheminée', 'Conduit', 'Brasero'] },
     { name: 'Lits', ids: BEDS.map((_, i) => BED + 8 * i), short: BEDS.map(h => cap(HUES[h].m)) },
@@ -225,6 +229,7 @@ export const IS_OPAQUE = table(b => b.opaque);
 export const IS_SOLID = table(b => b.solid);
 export const IS_WATER = table(b => b.pass === 'water');
 export const IS_RAIL = table(b => b.rail);
+export const IS_TURBO = table((_, id) => id >= TURBO && id < TURBO + 10);
 export const IS_SHAPED = table(b => b.shaped);
 export const IS_FLOOR = table(b => b.floor ?? (b.solid && !b.shaped));
 export const GLOWS = table(b => b.glow);
