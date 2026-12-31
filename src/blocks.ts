@@ -124,9 +124,11 @@ const hues = (name: string, first: number, g: 'm' | 'f'): Family => ({ name, ids
 /** Bibliothèque de blocs. Pour proposer un nouveau bloc au joueur, il suffit d'ajouter son identifiant ici. */
 export const LIBRARY: Tab[] = [
   { name: 'Nature', ids: [GRASS, DIRT, STONE, SAND, SNOW, LOG, LEAVES, WATER] },
-  { name: 'Construction', ids: [COBBLE, PLANKS, BRICKS, GLASS, FENCE, GATE, DOOR, TRAPDOOR, LADDER], families: [
+  { name: 'Construction', ids: [], families: [
+    { name: 'Blocs', ids: [COBBLE, PLANKS, BRICKS, GLASS], short: ['Pavés', 'Planches', 'Briques', 'Verre'] },
     { name: 'Escaliers', ids: MATERIALS.map((_, k) => STAIRS + 8 * k), short: MATTER },
     { name: 'Demi-blocs', ids: MATERIALS.map((_, k) => SLAB + 2 * k), short: MATTER },
+    { name: 'Portes', ids: [DOOR, TRAPDOOR, GATE, FENCE, LADDER], short: ['Porte', 'Trappe', 'Portillon', 'Barrière', 'Échelle'] },
   ] },
   { name: 'Couleurs', ids: [], families: [hues('Laine', WOOL, 'f'), hues('Béton', CONCRETE, 'm'), hues('Verre coloré', STAINED, 'm')] },
   { name: 'Objets', ids: [LANTERN, TNT, RAIL, TRAIN, WAGON] },
