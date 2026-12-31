@@ -1,12 +1,13 @@
 {
   "name": "cubaterre",
   "private": true,
-  "version": "0.15.2",
+  "version": "0.16.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
+    "build:serveur": "tsc --noEmit -p serveur && vite build --config serveur/vite.config.ts",
     "build:lien": "tsc --noEmit && vite build --mode lien",
     "preview": "vite preview"
   },

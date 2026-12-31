@@ -1,4 +1,4 @@
-import { local, type SavedChunk, type SavedPlayer, type Store, type WorldRow } from './storage';
+import { local, type Room, type SavedChunk, type SavedPlayer, type Store, type WorldRow } from './storage';
 import { isKind, type Kind } from './terrain';
 import type { SavedCar } from './trains';
 import type { SavedSign } from './world';
@@ -11,8 +11,9 @@ export const cloudReady = __PWA__ && !!URL_BASE;
  * Contenu d'un monde en ligne. `v` augmente si ce format change.
  * v2 : monde d'un autre type que « varie ». Une ancienne version du jeu le refuse, au lieu d'afficher le mauvais relief.
  * v3 : monde avec des panneaux écrits, pour qu'une ancienne version ne renvoie pas le monde sans leurs textes.
+ * v4 : monde ouvert à d'autres joueurs, pour qu'une ancienne version n'y construise pas chacun de son côté.
  */
-interface Packed { v: 1 | 2 | 3; signs?: SavedSign[]; kind?: Kind; name: string; seed: number; player: SavedPlayer | null; trains: SavedCar[][]; created: number; updated: number; chunks: SavedChunk[] }
+interface Packed { v: 1 | 2 | 3 | 4; room?: Room; signs?: SavedSign[]; kind?: Kind; name: string; seed: number; player: SavedPlayer | null; trains: SavedCar[][]; created: number; updated: number; chunks: SavedChunk[] }
 /** Sommaire d'un joueur, rangé sous son code : dernière version de chaque monde, ou version au moment de sa suppression. */
 interface Index { v: 1; worlds: Record<string, { v: string; deleted?: true }> }
 export interface Hooks {
@@ -51,15 +52,15 @@ async function pack(p: Packed): Promise<string> {
 async function unpack(text: string): Promise<Packed> {
   let p = JSON.parse(text) as Packed & { gzip?: string };
   if (p.gzip) p = JSON.parse(new TextDecoder().decode(await pipe(Uint8Array.from(atob(p.gzip), c => c.charCodeAt(0)), new DecompressionStream('gzip')))) as Packed;
-  if (p.v !== 1 && !(p.v === 2 && isKind(p.kind)) && !(p.v === 3 && Array.isArray(p.signs) && (p.kind === undefined || isKind(p.kind)))) throw new CloudError('Un monde vient d\'une version plus récente du jeu. Recharge la page pour mettre à jour.');
+  if (p.v !== 1 && !(p.v === 2 && isKind(p.kind)) && !((p.v === 3 || (p.v === 4 && !!p.room?.code)) && (p.v === 4 || Array.isArray(p.signs)) && (p.kind === undefined || isKind(p.kind)))) throw new CloudError('Un monde vient d\'une version plus récente du jeu. Recharge la page pour mettre à jour.');
   if (!Number.isFinite(p.seed) || !Array.isArray(p.chunks) || !Array.isArray(p.trains)) throw new CloudError('Un monde en ligne est illisible.');
   return p;
 }
 const special = (k?: Kind) => (k && k !== 'varie' ? [k] : []);
 /** Empreinte de ce qui est construit : tout sauf la position du joueur et les dates. */
-async function built(w: { kind?: Kind; seed: number; name: string; trains: SavedCar[][]; signs?: SavedSign[]; chunks: SavedChunk[] }): Promise<string> {
+async function built(w: { room?: Room; kind?: Kind; seed: number; name: string; trains: SavedCar[][]; signs?: SavedSign[]; chunks: SavedChunk[] }): Promise<string> {
   // Le type n'entre en compte que s'il n'est pas « varie », et les panneaux que s'il y en a : les empreintes déjà enregistrées restent valables.
-  const text = JSON.stringify([...special(w.kind), w.seed, w.name, w.trains, [...w.chunks].sort((x, y) => (x[0] < y[0] ? -1 : 1)), ...(w.signs?.length ? [[...w.signs].map(q => q.join()).sort()] : [])]);
+  const text = JSON.stringify([...special(w.kind), w.seed, w.name, w.trains, [...w.chunks].sort((x, y) => (x[0] < y[0] ? -1 : 1)), ...(w.signs?.length ? [[...w.signs].map(q => q.join()).sort()] : []), ...(w.room ? [w.room.code] : [])]);
   return letters(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))));
 }
 
@@ -171,10 +172,10 @@ export class Cloud {
   private async send(code: string, id: string, again = true): Promise<void> {
     const w = await this.store.load(id);
     if (!w || w.row.deleted) return;
-    const { name, seed, kind, player, trains, signs, created, updated, stamp, version } = w.row;
-    const r = await this.put(await worldCode(code, id), await pack({ ...(signs?.length ? { v: 3, signs, ...(special(kind).length ? { kind } : {}) } : special(kind).length ? { v: 2, kind } : { v: 1 }), name, seed, player, trains, created, updated, chunks: w.chunks }), version);
+    const { name, seed, kind, room, player, trains, signs, created, updated, stamp, version } = w.row;
+    const r = await this.put(await worldCode(code, id), await pack({ ...(room ? { v: 4, room, ...(kind ? { kind } : {}), ...(signs?.length ? { signs } : {}) } : signs?.length ? { v: 3, signs, ...(special(kind).length ? { kind } : {}) } : special(kind).length ? { v: 2, kind } : { v: 1 }), name, seed, player, trains, created, updated, chunks: w.chunks }), version);
     if (r.status === 409) { if (await this.pull(code, id) && again) await this.send(code, id, false); }
-    else await this.store.sent(id, stamp, r.headers.get(HDR) ?? '', await built({ name, seed, kind, trains, signs, chunks: w.chunks }));
+    else await this.store.sent(id, stamp, r.headers.get(HDR) ?? '', await built({ name, seed, kind, room, trains, signs, chunks: w.chunks }));
   }
   /** Reprend la version en ligne. Si les deux côtés ont construit, celle de l'appareil devient un monde à part.
    * Renvoie vrai si c'est la version d'ici qu'il faut envoyer. */
@@ -187,13 +188,14 @@ export class Cloud {
     if (mine?.row.changed === 2) {
       if (await built({ ...mine.row, chunks: mine.chunks }) === theirs) { await this.store.sent(id, mine.row.stamp, version, theirs); return false; }
       // Ailleurs, le joueur s'est seulement déplacé : nos constructions passent devant, sans copie.
-      if (mine.row.synced === theirs) { await this.store.sent(id, -1, version, theirs); return true; }
+      // Monde ouvert à plusieurs : la vraie version est celle de la partie, jamais deux copies.
+      if (mine.row.synced === theirs || (p.room && p.room.code === mine.row.room?.code)) { await this.store.sent(id, -1, version, theirs); return true; }
       await this.fork(mine.row); mine = null;
     }
     if (mine && !this.hooks.hold(id)) return false;
     let ok = false;
     try {
-      ok = await this.store.replace({ id, name: String(p.name).slice(0, 40), seed: p.seed, kind: p.kind, player: p.player, trains: p.trains, signs: p.signs, created: p.created, updated: p.updated, version, synced: theirs, changed: 0, stamp: 0 }, p.chunks, mine?.row.stamp ?? null);
+      ok = await this.store.replace({ id, name: String(p.name).slice(0, 40), seed: p.seed, kind: p.kind, room: p.room, player: p.player, trains: p.trains, signs: p.signs, created: p.created, updated: p.updated, version, synced: theirs, changed: 0, stamp: 0 }, p.chunks, mine?.row.stamp ?? null);
     } finally { if (mine) await this.hooks.release(id, ok ? 'replaced' : 'same'); }
     return false;
   }

@@ -104,6 +104,7 @@ export class CharacterScreen {
     this.dialog.addEventListener('close', () => { cancelAnimationFrame(this.redraw); this.preview?.close(); this.preview = null; this.panel.replaceChildren(); this.choices = []; });
   }
   get open(): boolean { return this.dialog.open; }
+  get current(): Look { return this.look; }
 
   private start(): void {
     this.dialog.showModal();

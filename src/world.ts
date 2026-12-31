@@ -35,6 +35,8 @@ export class World {
   readonly signs = new Map<string, SavedSign>();
   /** Coups du joueur, pour annuler et rétablir. */
   readonly history = new History(this);
+  /** À plusieurs : dit si le joueur a le droit de faire ce changement. */
+  guard: ((edit: BlockEdit, before: number) => boolean) | null = null;
   private listeners: EditListener[] = [];
   private writers: SignListener[] = [];
   private loaders: ((c: Chunk) => void)[] = [];
@@ -46,21 +48,22 @@ export class World {
   onLoad(fn: (c: Chunk) => void): void { this.loaders.push(fn); }
 
   /**
-   * SEUL point d'entrée pour modifier un bloc. Affichage et sauvegarde sont prévenus d'ici ;
-   * un futur module réseau écoutera les modifications « local » et appellera apply(edit, 'remote').
+   * SEUL point d'entrée pour modifier un bloc. Affichage et sauvegarde sont prévenus d'ici.
+   * party.ts envoie aux autres joueurs les modifications « local » et applique les leurs en « remote », même loin d'ici.
    */
   apply(edit: BlockEdit, origin: EditOrigin = 'local'): boolean {
     const { x, y, z, id } = edit;
     if (y < 1 || y >= H || !BLOCKS[id] || IS_ITEM[id]) return false;
-    const before = this.get(x, y, z);
-    if (before === id || before === BEDROCK) return false;
-    const key = chunkKey(x >> 4, z >> 4), i = idx(mod(x), y, mod(z));
+    const key = chunkKey(x >> 4, z >> 4), i = idx(mod(x), y, mod(z)), far = origin === 'remote' && !this.chunks.has(key);
+    const before = far ? this.edits.get(key)?.get(i) ?? AIR : this.get(x, y, z);
+    if ((far ? this.edits.get(key)?.get(i) : before) === id || before === BEDROCK) return false;
+    if (origin === 'local' && this.guard && !this.guard(edit, before)) return false;
     let m = this.edits.get(key);
     if (!m) this.edits.set(key, (m = new Map()));
     m.set(i, id);
     const c = this.chunks.get(key);
     if (c) { c.data[i] = id; this.column(c, i % (CS * CS)); if (GLOWS[id] || GLOWS[before]) this.lamps(c); }
-    if (origin === 'local') this.history.record(x, y, z, before, id);
+    if (origin === 'local') this.history.record(x, y, z, before, id); else this.history.release(x, y, z);
     const at = `${x},${y},${z}`, text = hasText(before) && !hasText(id) ? this.signs.get(at)?.[3] : undefined;
     if (text) {
       this.signs.delete(at);
@@ -73,7 +76,8 @@ export class World {
   /** Seul point d'entrée pour le texte d'un panneau, comme apply() pour les blocs. */
   write(x: number, y: number, z: number, text: string, origin: EditOrigin = 'local'): void {
     const t = tidy(text), key = `${x},${y},${z}`;
-    if (!hasText(this.get(x, y, z)) || (this.signs.get(key)?.[3] ?? '') === t) return;
+    const c = this.chunks.get(chunkKey(x >> 4, z >> 4)), id = c || y >= H ? this.get(x, y, z) : this.edits.get(chunkKey(x >> 4, z >> 4))?.get(idx(mod(x), y, mod(z))) ?? AIR;
+    if (!hasText(id) || (this.signs.get(key)?.[3] ?? '') === t) return;
     const was = this.signs.get(key)?.[3] ?? '';
     if (t) this.signs.set(key, [x, y, z, t]); else this.signs.delete(key);
     if (origin === 'local') this.history.also({ undo: () => this.write(x, y, z, was), redo: () => this.write(x, y, z, t) });
@@ -84,6 +88,14 @@ export class World {
     for (const q of Array.isArray(list) ? list : []) if (Array.isArray(q) && typeof q[3] === 'string' && q.slice(0, 3).every(Number.isInteger)) this.signs.set(`${q[0]},${q[1]},${q[2]}`, [q[0], q[1], q[2], tidy(q[3])]);
   }
   saveSigns(): SavedSign[] { return [...this.signs.values()]; }
+
+  /** Bloc du terrain d'origine, avant tout changement. */
+  original(x: number, y: number, z: number): number {
+    const key = chunkKey(x >> 4, z >> 4);
+    if (this.fresh?.key !== key) this.fresh = { key, data: this.terrain.generate(x >> 4, z >> 4) };
+    return this.fresh.data[idx(mod(x), y, mod(z))];
+  }
+  private fresh: { key: number; data: Uint16Array } | null = null;
 
   get(x: number, y: number, z: number): number {
     if (y < 0) return BEDROCK;

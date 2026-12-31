@@ -5,6 +5,8 @@ import { chunkKey, type SavedSign } from './world';
 export interface SavedPlayer { x: number; y: number; z: number; yaw: number; pitch: number; flying: boolean; slot: number;
   /** Blocs de la barre. Absent avant la 0.7 : `slot` désigne alors une case de OLD_BAR. */
   bar?: number[] }
+/** `key` : secret qui prouve qui on est dans cette partie. `guest` : monde d'un autre joueur, dont les blocs ne sont pas gardés ici. */
+export interface Room { code: string; key: string; guest?: true; host?: string }
 /** Fiche d'un monde. Les blocs modifiés sont rangés à part, morceau par morceau. */
 export interface WorldRow {
   id: string; name: string; seed: number; player: SavedPlayer | null; trains: SavedCar[][];
@@ -13,6 +15,8 @@ export interface WorldRow {
   signs?: SavedSign[];
   /** Type de monde. Absent des mondes créés avant ce choix : « varie ». */
   kind?: Kind;
+  /** Partie à plusieurs à laquelle ce monde est relié. */
+  room?: Room;
   /** Dernière version en ligne connue de cet appareil (vide = jamais envoyé). */
   version: string;
   /** Empreinte des constructions à la dernière version commune avec la copie en ligne. */
@@ -105,12 +109,13 @@ export class Store {
     if (!this.db) return false;
     const t = this.db.transaction([WORLDS, CHUNKS], 'readwrite'), end = done(t);
     const row = fn(await result<WorldRow | undefined>(t.objectStore(WORLDS).get(id)), t);
-    if (row) t.objectStore(WORLDS).put(row);
+    // Le monde d'un autre joueur ne va jamais dans la sauvegarde en ligne d'ici.
+    if (row) t.objectStore(WORLDS).put(row.room?.guest ? { ...row, changed: 0 } : row);
     await end;
     return !!row;
   }
   /** `create` : première écriture de ce monde. `edited` : autre chose que la position du joueur a changé. */
-  async save(w: { id: string; name: string; seed: number; kind: Kind }, create: boolean, edited: boolean, player: SavedPlayer, trains: SavedCar[][], signs: SavedSign[], chunks: { cx: number; cz: number; edits: Map<number, number> }[]): Promise<void> {
+  async save(w: { id: string; name: string; seed: number; kind: Kind; room?: Room }, create: boolean, edited: boolean, player: SavedPlayer, trains: SavedCar[][], signs: SavedSign[], chunks: { cx: number; cz: number; edits: Map<number, number> }[]): Promise<void> {
     if (!this.db) return;
     const now = Date.now(), rows = chunks.map((c): ChunkRow => ({ key: `${w.id}/${c.cx},${c.cz}`, blocks: [...c.edits].flat() }));
     const ok = await this.edit(w.id, (row, t) => {
@@ -122,6 +127,12 @@ export class Store {
     });
     if (!ok) throw new Error('Ce monde a été supprimé dans un autre onglet');
   }
+  /** Ajoute la fiche d'une partie rejointe. */
+  add(row: WorldRow): Promise<boolean> { return this.edit(row.id, r => r ?? row); }
+  /** Relie ce monde à une partie, ou le détache. */
+  link(id: string, room: Room | undefined): Promise<boolean> {
+    return this.edit(id, r => !!r && { ...r, room, stamp: r.stamp + 1, changed: 2 });
+  }
   rename(id: string, name: string): Promise<boolean> {
     return this.edit(id, r => !!r && { ...r, name, stamp: r.stamp + 1, changed: 2 });
   }
@@ -130,7 +141,7 @@ export class Store {
     return this.edit(id, (r, t) => {
       if (!r) return false;
       t.objectStore(CHUNKS).delete(range(id));
-      return { ...r, player: null, trains: [], signs: undefined, deleted: true, stamp: r.stamp + 1, version: version ?? r.version, changed: version === undefined && r.version ? 2 : 0 };
+      return { ...r, player: null, trains: [], signs: undefined, room: undefined, deleted: true, stamp: r.stamp + 1, version: version ?? r.version, changed: version === undefined && r.version ? 2 : 0 };
     });
   }
   /** Note qu'un envoi a réussi ; reste « à envoyer » si le monde a bougé pendant ce temps. */
@@ -162,7 +173,7 @@ export class Store {
   async forgetVersions(): Promise<void> {
     if (!this.db) return;
     const t = this.db.transaction(WORLDS, 'readwrite'), end = done(t), ws = t.objectStore(WORLDS);
-    for (const r of await result<WorldRow[]>(ws.getAll())) if (r.deleted) ws.delete(r.id); else ws.put({ ...r, version: '', synced: undefined, changed: 2 });
+    for (const r of await result<WorldRow[]>(ws.getAll())) if (r.deleted) ws.delete(r.id); else if (!r.room?.guest) ws.put({ ...r, version: '', synced: undefined, changed: 2 });
     await end;
   }
 }

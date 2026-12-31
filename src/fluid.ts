@@ -15,7 +15,9 @@ export class Fluid {
   private queue = new Map<string, [number, number, number, Step | null]>();
   private wait = 0;
   constructor(private world: World) {
-    world.onEdit((e, before) => {
+    world.onEdit((e, before, origin) => {
+      // À plusieurs, seul celui qui a provoqué l'écoulement le calcule ; les autres reçoivent le résultat.
+      if (origin === 'remote') return;
       // À sec, rien à recalculer : une grosse explosion, ou son annulation, change des milliers de blocs d'un coup.
       if (!IS_WATER[e.id] && !IS_WATER[before] && !this.wet(e.x, e.y, e.z)) return;
       this.wake(e.x, e.y, e.z);

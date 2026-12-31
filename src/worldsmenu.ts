@@ -1,6 +1,9 @@
 import { cloudReady, readCode, type Cloud } from './cloud';
 import { GRASS, LEAVES, SAND, SNOW, STONE, WATER } from './blocks';
 import type { Store, WorldRow } from './storage';
+import { partyReady, pseudo, readParty } from './party';
+import { linkLabel, sendLink } from './partypanel';
+import { NAME_LONG } from './rules';
 import { KINDS, readNumber, worldNumber, type Kind } from './terrain';
 import { blockIcon } from './textures';
 
@@ -10,6 +13,10 @@ interface Acts {
   create(name: string, kind: Kind, seed?: number): Promise<void>;
   rename(id: string, name: string): Promise<void>;
   remove(id: string): Promise<void>;
+  /** Ouvre le monde affiché à d'autres joueurs, puis l'arrête. Renvoient un message en cas d'échec. */
+  share(): Promise<string | null>;
+  unshare(): Promise<string | null>;
+  enter(code: string): Promise<string | null>;
 }
 const NAME_MAX = 40;
 const FACE: Record<Kind, number> = { varie: LEAVES, plat: GRASS, iles: WATER, montagnes: STONE, desert: SAND, neige: SNOW };
@@ -35,7 +42,7 @@ const when = (t: number) => {
 
 /** Liste des mondes et sauvegarde en ligne, dans le menu. */
 export class WorldsMenu {
-  private asking: { what: 'rename' | 'remove' | 'create' | 'join' | 'leave'; id?: string } | null = null;
+  private asking: { what: 'rename' | 'remove' | 'create' | 'join' | 'leave' | 'share' | 'unshare' | 'enter'; id?: string } | null = null;
   private acting = false; private error = ''; private copied = false;
   private list = document.getElementById('world-list')!;
   private maker = document.getElementById('world-new')!;
@@ -51,12 +58,12 @@ export class WorldsMenu {
     const typing = document.activeElement instanceof HTMLInputElement ? document.activeElement.closest('.ask')?.parentElement : null;
     if (!typing || !this.list.contains(typing)) this.list.replaceChildren(...rows.map(r => this.row(r)));
     // Le formulaire de création garde ses choix tant qu'il est ouvert.
-    if (this.asking?.what !== 'create' || !this.maker.querySelector('form')) this.maker.replaceChildren(this.create(rows));
+    if (!['create', 'enter'].includes(this.asking?.what ?? '') || !this.maker.querySelector('form')) this.maker.replaceChildren(...(this.asking?.what === 'enter' ? [this.enter()] : [this.create(rows), ...(partyReady && this.asking?.what !== 'create' ? [button('Rejoindre une partie', () => this.ask({ what: 'enter' }), 'wide')] : [])]));
     if (typing !== this.online) this.online.replaceChildren(...this.cloudPart());
   }
   private ask(a: WorldsMenu['asking']): void {
     this.asking = a; this.error = ''; (document.activeElement as HTMLElement | null)?.blur();
-    void this.refresh().then(() => { if (a?.what === 'create') { this.maker.scrollIntoView({ block: 'nearest' }); return; } const i = document.querySelector<HTMLInputElement>('.ask input'); i?.focus(); i?.select(); });
+    void this.refresh().then(() => { if (a?.what === 'create' || a?.what === 'enter') { this.maker.scrollIntoView({ block: 'nearest' }); return; } const i = document.querySelector<HTMLInputElement>('.ask input'); i?.focus(); i?.select(); });
   }
   private async act(fn: () => Promise<void>): Promise<void> {
     if (this.acting) return;
@@ -76,16 +83,66 @@ export class WorldsMenu {
     if (this.asking?.id === r.id && this.asking.what === 'rename') {
       li.append(this.form('Nom du monde', r.name, 'Renommer', NAME_MAX, v => void this.act(() => this.acts.rename(r.id, v))));
     } else if (this.asking?.id === r.id && this.asking.what === 'remove') {
-      li.append(el('div', { className: 'ask' }, el('p', {}, `Supprimer « ${r.name} » pour toujours${this.cloud.code ? ', sur tous tes appareils' : ''} ?`),
-        button('Supprimer', () => void this.act(() => this.acts.remove(r.id)), 'danger'), button('Annuler', () => this.ask(null))));
+      li.append(el('div', { className: 'ask' }, el('p', {}, r.room?.guest ? `Quitter la partie de ${r.room.host ?? 'l\'hôte'} ? Tu pourras y revenir avec le code.` : `Supprimer « ${r.name} » pour toujours${r.room ? ', pour toi et pour tes invités' : this.cloud.code ? ', sur tous tes appareils' : ''} ?`),
+        button(r.room?.guest ? 'Quitter' : 'Supprimer', () => void this.act(() => this.acts.remove(r.id)), 'danger'), button('Annuler', () => this.ask(null))));
     } else {
       const open = button('', () => void this.act(() => this.acts.open(r.id)), 'world');
-      open.append(el('b', {}, r.name), el('small', {}, `${KINDS.find(k => k.id === (r.kind ?? 'varie'))!.name}, ${on ? 'ouvert, joué' : 'joué'} ${when(r.updated)}`));
+      open.append(el('b', {}, r.name), el('small', {}, r.room?.guest ? `Partie de ${r.room.host ?? 'l\'hôte'}, ${on ? 'ouverte' : 'jouée ' + when(r.updated)}` : `${r.room ? 'À plusieurs' : KINDS.find(k => k.id === (r.kind ?? 'varie'))!.name}, ${on ? 'ouvert, joué' : 'joué'} ${when(r.updated)}`));
       open.setAttribute('aria-pressed', String(on));
       li.append(open, icon(`Renommer ${r.name}`, PEN, () => this.ask({ what: 'rename', id: r.id })), icon(`Supprimer ${r.name}`, BIN, () => this.ask({ what: 'remove', id: r.id })));
-      if (on) li.append(this.number(worldNumber(r.seed, r.kind)));
+      if (on && !r.room?.guest) li.append(this.number(worldNumber(r.seed, r.kind)));
+      if (on && partyReady && !r.room?.guest) li.append(this.together(r));
     }
     return li;
+  }
+  private name(): HTMLElement[] {
+    const input = el('input', { type: 'text', value: pseudo.get(), maxLength: NAME_LONG, spellcheck: false, placeholder: 'Ton pseudo', id: 'pseudo', required: true });
+    return [el('label', { htmlFor: 'pseudo' }, 'Ton pseudo, que les autres verront'), input];
+  }
+  /** Ouvrir ce monde à d'autres joueurs, ou inviter s'il l'est déjà. */
+  private together(r: WorldRow): HTMLElement {
+    const box = el('div', { className: 'together-card' }), bad = (t: string) => { const p = el('p', { className: 'bad' }, t); p.setAttribute('role', 'alert'); return p; };
+    const what = this.asking?.what;
+    if (what === 'share' && !r.room) {
+      const f = el('form', { className: 'ask' }, ...this.name(), el('p', { className: 'about' }, 'Tes invités arrivent en visiteurs. C\'est toi qui autorises à construire. Le monde reste ouvert quand tu n\'es pas là.'), ...(this.error ? [bad(this.error)] : []), el('button', { type: 'submit', className: 'go' }, 'Ouvrir à plusieurs'), button('Annuler', () => this.ask(null)));
+      f.addEventListener('submit', e => { e.preventDefault(); pseudo.set(f.querySelector('input')!.value); if (pseudo.get()) void this.attempt({ what: 'share' }, f, () => this.acts.share()); });
+      box.append(f);
+    } else if (what === 'unshare' && r.room) {
+      const f = el('div', { className: 'ask' }, el('p', {}, 'Arrêter la partie ? Tes invités ne pourront plus entrer. Tout ce qui est construit reste dans ton monde.'), ...(this.error ? [bad(this.error)] : []));
+      const stop = button('Arrêter la partie', () => void this.attempt({ what: 'unshare' }, f, () => this.acts.unshare()), 'danger');
+      f.append(stop, button('Annuler', () => this.ask(null))); box.append(f);
+    } else if (r.room) {
+      const { code } = r.room, send = button(linkLabel(), () => void sendLink(send, code), 'play-with');
+      box.append(el('p', {}, 'Ouvert à plusieurs. Code : ', el('b', {}, code)), send, button('Arrêter la partie', () => this.ask({ what: 'unshare' })));
+    } else box.append(button('Jouer à plusieurs dans ce monde', () => this.ask({ what: 'share' }), 'play-with'));
+    return box;
+  }
+  /** Attend la réponse sans fermer le formulaire, pour garder ce qui est écrit si elle est mauvaise. */
+  private async attempt(ask: NonNullable<WorldsMenu['asking']>, f: HTMLElement, fn: () => Promise<string | null>): Promise<void> {
+    if (this.acting) return;
+    this.acting = true; const b = f.querySelector<HTMLButtonElement>('.go, .danger')!, was = b.textContent;
+    b.textContent = 'Un instant'; b.disabled = true;
+    let error: string | null;
+    try { error = await fn(); } catch (e) { console.warn(e); error = 'Ça n\'a pas marché. Réessaie.'; }
+    this.acting = false; b.textContent = was; b.disabled = false;
+    if (error && ask.what === 'enter') { f.querySelector('.bad')!.textContent = error; return; }
+    this.error = error ?? ''; this.asking = error ? ask : null; (document.activeElement as HTMLElement | null)?.blur(); await this.refresh();
+  }
+  /** Formulaire pour rejoindre une partie, rempli d'avance si on arrive par un lien. */
+  invite(code: string): void { this.invited = code; this.ask({ what: 'enter' }); }
+  private invited = '';
+  private enter(): HTMLElement {
+    const code = el('input', { type: 'text', maxLength: 120, autocomplete: 'off', spellcheck: false, placeholder: 'XXXX-XXXX', id: 'party-in-code', value: this.invited, required: true }), bad = el('p', { className: 'bad' });
+    this.invited = ''; bad.setAttribute('role', 'alert'); code.setAttribute('autocapitalize', 'characters');
+    const f = el('form', { className: 'ask' }, el('label', { htmlFor: 'party-in-code' }, 'Code de la partie'), code, ...this.name(), bad, el('button', { type: 'submit', className: 'go' }, 'Rejoindre'), button('Annuler', () => this.ask(null)));
+    f.addEventListener('submit', e => {
+      e.preventDefault(); bad.textContent = '';
+      const c = readParty(code.value);
+      if (!c) { bad.textContent = 'Ce code n\'est pas complet : il a 8 lettres et chiffres.'; code.focus(); return; }
+      pseudo.set(f.querySelector<HTMLInputElement>('#pseudo')!.value);
+      if (pseudo.get()) void this.attempt({ what: 'enter' }, f, () => this.acts.enter(c));
+    });
+    return f;
   }
   /** Numéro du monde ouvert, à copier pour refaire ou partager le même terrain. */
   private number(n: string): HTMLElement {
