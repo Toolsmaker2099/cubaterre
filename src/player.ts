@@ -1,5 +1,5 @@
 import { IS_WATER, LADDER, TRAPDOOR, waterHeight } from './blocks';
-import { H } from './terrain';
+import { CS, H } from './terrain';
 import type { Part } from './shapes';
 import type { World } from './world';
 
@@ -43,6 +43,20 @@ export class Player {
   }
   private settle(floor: number): void { const y = floor + EPS; this.sink += y - this.y; this.y = y; }
   unstick(): void { while (this.y < H && !this.free(this.x, this.y, this.z)) this.y = Math.floor(this.y) + 1 + EPS; }
+  /**
+   * Se pose dans cette colonne : à `y` ou au-dessus s'il n'y a pas la place, puis sur le sol le plus proche en dessous.
+   * Au-dessus de l'eau, il plane. Renvoie vrai dans ce cas.
+   */
+  teleport(x: number, y: number, z: number): boolean {
+    const px = Math.floor(x), pz = Math.floor(z), w = this.world;
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) w.ensure(Math.floor(px / CS) + i, Math.floor(pz / CS) + j);
+    Object.assign(this, { x: px + 0.5, y: y + EPS, z: pz + 0.5, vx: 0, vy: 0, vz: 0, sink: 0, flying: false, grounded: false });
+    this.unstick();
+    const floor = w.floorUnder(this.x - R, this.z - R, this.x + R, this.z + R, this.y, H + 2) ?? 1;
+    for (let b = Math.floor(this.y); b >= floor; b--) if (IS_WATER[w.get(px, b, pz)]) { this.y = b + 1 + EPS; this.flying = true; return true; }
+    this.y = floor + EPS; this.grounded = true;
+    return false;
+  }
   submerged(y: number, px = this.x, pz = this.z): boolean {
     const x = Math.floor(px), z = Math.floor(pz), b = Math.floor(y), id = this.world.get(x, b, z);
     return IS_WATER[id] === 1 && (y - b < waterHeight(id) || IS_WATER[this.world.get(x, b + 1, z)] === 1);

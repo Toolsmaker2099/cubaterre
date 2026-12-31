@@ -54,6 +54,8 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 ## Carte en relief
 - `src/map.ts` : même scène et même moteur que le jeu, avec une autre caméra (`WorldView.mapMode`, `renderMap`). Le monde est en pause pendant qu'elle est ouverte, et l'image n'est redessinée que si quelque chose change.
 - Un disque autour du point regardé, en carrés de plus en plus grands avec la distance. Près de la caméra : les morceaux du jeu, et ceux où le joueur a construit, faits par `meshChunk`. Plus loin : hauteur et couleur du dessus (`BLOCKS[id].color` ou moyenne de la texture), donc un nouveau bloc n'a rien à prévoir.
+- Toucher la carte pose une épingle ; `Player.teleport()` cherche ensuite une place libre dans la colonne choisie (toit visé, sol, ou au-dessus de l'eau).
+- Lieu remarquable (identifiant 360, `PLACE`) : son nom est dans `World.signs`, comme le texte d'un panneau. À l'ouverture, la carte cherche ces blocs dans `edits` et affiche leurs noms.
 - La carte travaille sur sa propre copie de `World`, qui partage `edits` sans jamais les modifier.
 - Les arbres lointains viennent des règles de `Terrain` (`sprouts`, `trunk`, `wooded`), les mêmes que `generate()`.
 

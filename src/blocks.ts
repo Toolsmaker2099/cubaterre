@@ -49,8 +49,10 @@ export const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, COBBLE = 4, SAND = 5, SNOW
   /** Croisement : deux voies droites qui se coupent. */
   CROSS = 316,
   /** Rails turbo : les dix mêmes formes que RAIL, dans le même ordre (340 à 349). */
-  TURBO = 340;
-  // Prochains identifiants libres : 199, 297 à 299, 350 à 359 pour les rails, puis dès 360 (200 à 209 réservés aux explosifs, 300 à 339 aux aiguillages). Les morceaux sont en 16 bits.
+  TURBO = 340,
+  /** Lieu remarquable : son nom est rangé avec les textes des panneaux et s'affiche sur la carte. */
+  PLACE = 360;
+  // Prochains identifiants libres : 199, 297 à 299, 350 à 359 pour les rails, puis dès 361 (200 à 209 réservés aux explosifs, 300 à 339 aux aiguillages). Les morceaux sont en 16 bits.
 
 /** Les douze teintes : nom, accord au masculin et au féminin, couleur. L'ordre est enregistré dans les sauvegardes. */
 export const HUES: { m: string; f: string; color: number }[] = [
@@ -77,8 +79,9 @@ export const T = {
   kegSide: 82, superSide: 83, megaSide: 84,
   switchBed: 85, crossBed: 86, signalGo: 87, signalTurn: 88,
   turboStraight: 89, turboCurve: 90, turboMetal: 91,
+  place: 92,
 } as const;
-export const LAYERS = 92;
+export const LAYERS = 93;
 
 export type Pass = 'opaque' | 'cutout' | 'glass' | 'water';
 export interface BlockDef {
@@ -135,6 +138,7 @@ BLOCKS[TNT] = def('TNT', T.tntTop, T.tntSide, T.tntTop, 0xe2543a);
 BLOCKS[KEG] = def('Baril de poudre', T.planks, T.kegSide, T.planks, 0x9a6238);
 BLOCKS[SUPER] = def('Super TNT', T.tntTop, T.superSide, T.tntTop, 0x7a3fa0);
 BLOCKS[MEGA] = def('Mégabombe', T.concrete + 2, T.megaSide, T.concrete + 2, 0x3a3d4c);
+BLOCKS[PLACE] = def('Lieu remarquable', T.place, T.place, T.place, 0x2f6bff);
 BLOCKS[DRILL] = { ...def('Foreuse', 0, 0, 0, 0xf4b63f), solid: false, opaque: false };
 for (let i = 0; i < 7; i++) BLOCKS[FLOW + i] = BLOCKS[WATER];
 const rail: BlockDef = { ...def('Rail', T.railStraight, T.railMetal, T.railMetal, 0x9a8f82, 'cutout'), solid: false, rail: true, item: RAIL };
@@ -203,7 +207,7 @@ export const LIBRARY: Tab[] = [
   ] },
   { name: 'Couleurs', ids: [], families: [hues('Laine', WOOL, 'f'), hues('Béton', CONCRETE, 'm'), hues('Verre coloré', STAINED, 'm'), hues('Lumineux', LIGHT, 'm')] },
   { name: 'Objets', ids: [], families: [
-    { name: 'Divers', ids: [RAIL, TURBO, SWITCH, CROSS, TRAIN, WAGON, DRILL, SIGN], short: ['Rail', BLOCKS[TURBO].name, BLOCKS[SWITCH].name, BLOCKS[CROSS].name, 'Locomotive', 'Wagon', BLOCKS[DRILL].name, 'Panneau'] },
+    { name: 'Divers', ids: [RAIL, TURBO, SWITCH, CROSS, TRAIN, WAGON, DRILL, SIGN, PLACE], short: ['Rail', BLOCKS[TURBO].name, BLOCKS[SWITCH].name, BLOCKS[CROSS].name, 'Locomotive', 'Wagon', BLOCKS[DRILL].name, 'Panneau', BLOCKS[PLACE].name] },
     { name: 'Lumières', ids: [TORCH, LANTERN, CANDLE, TABLE_LAMP, HANGING_LAMP, POST, GARLAND], short: ['Torche', 'Lanterne', 'Bougie', 'Lampe à poser', 'Lampe suspendue', 'Lampadaire', 'Guirlande'] },
     { name: 'Feux', ids: [CAMPFIRE, HEARTH, FLUE, BRAZIER], short: ['Feu de camp', 'Cheminée', 'Conduit', 'Brasero'] },
     { name: 'Lits', ids: BEDS.map((_, i) => BED + 8 * i), short: BEDS.map(h => cap(HUES[h].m)) },

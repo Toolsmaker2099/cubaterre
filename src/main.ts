@@ -1,12 +1,12 @@
 import './fonts.css';
 import './style.css';
 import * as THREE from 'three';
-import { AIR, BED, BEDROCK, BEDS, BLOCKS, BOMBS, BRAZIER, CAMPFIRE, CANDLE, craterWidth, CROSS, DOOR, DRILL, FLUE, GATE, HEARTH, IS_FREE, IS_RAIL, itemOf, KEG, LADDER, MEGA, POST, RAIL, SIGN, SUPER, SWITCH, TABLE_LAMP, TNT, TOGGLE, TORCH, TRAIN, TRAPDOOR, TURBO, WAGON, WATER } from './blocks';
+import { AIR, BED, BEDROCK, BEDS, BLOCKS, BOMBS, BRAZIER, CAMPFIRE, CANDLE, craterWidth, CROSS, DOOR, DRILL, FLUE, GATE, HEARTH, IS_FREE, IS_RAIL, itemOf, KEG, LADDER, MEGA, PLACE, POST, RAIL, SIGN, SUPER, SWITCH, TABLE_LAMP, TNT, TOGGLE, TORCH, TRAIN, TRAPDOOR, TURBO, WAGON, WATER } from './blocks';
 import { Drill, WAYS } from './drill';
 import { Fluid } from './fluid';
 import { Hotbar } from './hotbar';
 import { Input, type Actions } from './input';
-import { bedPair, flip, flueTop, isBed, isFire, isLit, isSign, planObject, touchLight, watchObjects } from './objects';
+import { bedPair, flip, flueTop, hasText, isBed, isFire, isLit, isSign, placeName, planObject, touchLight, watchObjects } from './objects';
 import { WorldMap } from './map';
 import { EYE, Player } from './player';
 import { keepStorage, setupPwa } from './pwa';
@@ -205,7 +205,7 @@ async function boot(): Promise<void> {
   };
   const editSign = (x: number, y: number, z: number) => {
     const w = world;
-    writer.edit(w.signs.get(`${x},${y},${z}`)?.[3] ?? '', text => { if (world === w) { w.history.run(() => w.write(x, y, z, text)); thud('place'); } });
+    writer.edit(w.signs.get(`${x},${y},${z}`)?.[3] ?? '', text => { if (world === w) { w.history.run(() => w.write(x, y, z, text)); thud('place'); } }, w.get(x, y, z) === PLACE);
   };
   const SLEEP = 3.2, curtain = $('sleep');
   const lieDown = (x: number, y: number, z: number) => {
@@ -322,7 +322,7 @@ async function boot(): Promise<void> {
     if ((kind === 'light' || kind === 'place') && canOpen(hit.id)) { spent = true; useDoor(hit.x, hit.y, hit.z); return; }
     if (kind === 'light' || kind === 'place') {
       if (isBed(hit.id)) { spent = true; lieDown(hit.x, hit.y, hit.z); return; }
-      if (isSign(hit.id)) { spent = true; editSign(hit.x, hit.y, hit.z); return; }
+      if (hasText(hit.id)) { spent = true; editSign(hit.x, hit.y, hit.z); return; }
       if (kind === 'light' ? TOGGLE[hit.id] : touchLight(hit, held)) { spent = true; if (applyAll(flip(world, hit.x, hit.y, hit.z))) click(!isLit(hit.id)); return; }
     }
     if (isSwitch(hit.id) && (kind === 'light' || (kind === 'place' && !isCar(held)))) { spent = true; flipSwitch(hit.x, hit.y, hit.z); return; }
@@ -369,7 +369,7 @@ async function boot(): Promise<void> {
     thud('place');
     // Garder le doigt appuyé ne doit pas ouvrir la porte qu'on vient de poser.
     if (canOpen(held) || TOGGLE[held] || isBed(held)) spent = true;
-    if (isSign(held)) { spent = true; editSign(list[0].x, list[0].y, list[0].z); }
+    if (hasText(held)) { spent = true; editSign(list[0].x, list[0].y, list[0].z); }
   };
   const input = new Input(canvas, {
     look(dx, dy) {
@@ -396,7 +396,15 @@ async function boot(): Promise<void> {
     dragMode: () => toast('Glisse la souris pour regarder. Clique sur un bloc pour casser, clic droit pour poser.'),
   });
   /** La carte met le monde en pause : rien ne bouge derrière elle. */
-  const map = new WorldMap(view, player, open => { if (open) input.stop(); else if (playing) input.start(); });
+  const map = new WorldMap(view, player, open => { if (open) input.stop(); else if (playing) input.start(); }, (x, y, z) => {
+    ride = null; next = null; scoutX = scoutZ = 0;
+    const over = player.teleport(x, y, z);
+    // On prépare le plus proche avant de montrer l'arrivée ; la suite se charge vite, sans figer l'image.
+    const t = performance.now();
+    while (view.progress(player.x, player.z, 1) < 1 && performance.now() - t < 400) view.stream(player.x, player.z, 40);
+    arriving = true;
+    if (over) toast('Te voilà au-dessus de l\'eau, en vol.');
+  });
   player.autoJump = input.touch;
   document.body.classList.toggle('touch', input.touch);
 
@@ -424,6 +432,7 @@ async function boot(): Promise<void> {
     [CANDLE]: () => 'Pose une bougie sur une autre pour en mettre jusqu\'à quatre au même endroit.',
     [HEARTH]: () => 'Pose plusieurs cheminées côte à côte pour l\'agrandir. Touche l\'ouverture pour allumer ou éteindre.',
     [FLUE]: () => 'Empile les conduits sur une cheminée allumée : la fumée sort en haut.',
+    [PLACE]: () => 'Pose le bloc, puis donne un nom au lieu : il apparaîtra sur la carte.',
     [SIGN]: () => 'Pose le panneau, puis écris ton texte. Touche-le pour le changer.',
   });
   BEDS.forEach((_, i) => { tips[BED + 8 * i] = () => 'Couche-toi dans le lit le soir ou la nuit pour passer au matin.'; });
@@ -516,9 +525,9 @@ async function boot(): Promise<void> {
   // ---- Boucle de jeu ----
   const resize = () => view.resize(innerWidth, innerHeight, auto.ratio);
   addEventListener('resize', resize); resize();
-  let last = performance.now(), slow = { t: 0, n: 0 }, drift = 0, scoutX = 0, scoutZ = 0;
+  let last = performance.now(), slow = { t: 0, n: 0 }, drift = 0, scoutX = 0, scoutZ = 0, arriving = false;
   let useShown = '';
-  const useOf = (id: number) => (canOpen(id) ? (isOpen(id) ? 'Fermer' : 'Ouvrir') : isBed(id) ? 'Dormir' : isSign(id) ? 'Écrire' : isSwitch(id) ? 'Aiguiller' : TOGGLE[id] ? (isLit(id) ? 'Éteindre' : 'Allumer') : '');
+  const useOf = (id: number) => (canOpen(id) ? (isOpen(id) ? 'Fermer' : 'Ouvrir') : isBed(id) ? 'Dormir' : isSign(id) ? 'Écrire' : id === PLACE ? 'Nommer' : isSwitch(id) ? 'Aiguiller' : TOGGLE[id] ? (isLit(id) ? 'Éteindre' : 'Allumer') : '');
   const undoButton = $('b-undo'), redoButton = $('b-redo');
   const dim = (b: HTMLElement, off: boolean) => { if (b.classList.toggle('off', off) !== (b.ariaDisabled === 'true')) b.ariaDisabled = String(off); };
   const frame = (now: number) => {
@@ -530,7 +539,8 @@ async function boot(): Promise<void> {
     // Au-delà de l'allure normale, on charge d'abord le terrain vers lequel le train fonce.
     const rush = ride && playing ? Math.max(0, Math.min(1, (Math.abs(trains.speed(ride)) - 13) / 7)) * 28 : 0, way = rush && ride ? trains.heading(ride) : { x: 0, z: 0 }, ease = 1 - Math.exp(-dt * 2);
     scoutX += (way.x * rush - scoutX) * ease; scoutZ += (way.z * rush - scoutZ) * ease;
-    view.stream(player.x + scoutX, player.z + scoutZ, ready ? (input.touch ? 5 : 7) : 24, tnt.busy);
+    view.stream(player.x + scoutX, player.z + scoutZ, ready && !arriving ? (input.touch ? 5 : 7) : 24, tnt.busy);
+    if (arriving && view.progress(player.x, player.z) >= 1) arriving = false;
     if (!ready) {
       const p = view.progress(player.x, player.z);
       $('status').textContent = `Création du monde ${Math.round(p * 100)} %`;
@@ -572,7 +582,7 @@ async function boot(): Promise<void> {
     view.showRange(bomb ? { x: bomb.x + 0.5, y: bomb.y + 0.5, z: bomb.z + 0.5, id: bomb.id } : lit);
     view.trains.sync(trains); view.showCharges(tnt.charges);
     const use = ride ? 'Descendre' : target.car ? 'Monter à bord' : bomb ? 'Allumer' : target.block ? useOf(target.block.id) : '';
-    const info = bomb && !ride ? `${BLOCKS[bomb.id].name} : cratère de ${craterWidth(bomb.id)} blocs` : slice && !use ? WAYS[slice.way] : '';
+    const info = bomb && !ride ? `${BLOCKS[bomb.id].name} : cratère de ${craterWidth(bomb.id)} blocs` : slice && !use ? WAYS[slice.way] : use === 'Nommer' && target.block ? placeName(world.signs.get(`${target.block.x},${target.block.y},${target.block.z}`)?.[3]) + (input.touch ? '' : ' (E : renommer)') : '';
     if (use + info !== useShown) {
       useShown = use + info; $('b-fire').textContent = use;
       $('hint').textContent = bomb ? (input.touch ? info : `E : allumer. ${info}`) : info || `E : ${use === 'Aiguiller' ? 'changer de voie' : use.toLowerCase()}`;

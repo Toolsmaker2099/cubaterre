@@ -22,19 +22,25 @@ export class SignEditor {
   private box = $<HTMLTextAreaElement>('sign-text');
   private kept = '';
   private done: ((text: string) => void) | null = null;
+  /** Nom d'un lieu : court, et la touche Entrée valide. */
+  private name = false;
+  private get most(): number { return this.name ? 2 : SIGN_LINES; }
   constructor(private opened: (open: boolean) => void) {
     // Au-delà de quatre lignes, la dernière lettre est refusée.
     this.box.addEventListener('input', e => {
       if ((e as InputEvent).isComposing) return;
-      if (wrap(this.box.value).length > SIGN_LINES) this.box.value = this.kept; else this.kept = this.box.value;
+      if (wrap(this.box.value).length > this.most) this.box.value = this.kept; else this.kept = this.box.value;
     });
     $('sign-ok').addEventListener('click', () => this.close(true));
     $('sign-no').addEventListener('click', () => this.close(false));
     // Au relâchement, comme la bibliothèque : Échap ferait aussitôt perdre la souris que le jeu reprend.
     addEventListener('keyup', e => { if (this.open && e.code === 'Escape') this.close(false); });
-    this.box.addEventListener('keydown', e => { if (e.code === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.close(true); } });
+    this.box.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && (this.name || e.ctrlKey || e.metaKey)) { e.preventDefault(); this.close(true); } });
   }
-  edit(text: string, done: (text: string) => void): void {
+  edit(text: string, done: (text: string) => void, name = false): void {
+    this.name = name; if (name) text = text.replace(/\n/g, ' ');
+    $('sign-title').textContent = name ? 'Nom du lieu' : 'Texte du panneau'; $('sign-ok').textContent = name ? 'Valider' : 'Écrire';
+    this.box.rows = name ? 2 : 4; this.box.placeholder = name ? 'Par exemple : Ma maison' : 'Écris ici'; this.box.enterKeyHint = name ? 'done' : 'enter';
     this.open = true; this.done = done; this.box.value = this.kept = text;
     $('sign').hidden = false; document.body.classList.add('writing');
     this.opened(true); this.box.focus();
@@ -42,7 +48,7 @@ export class SignEditor {
   close(keep: boolean): void {
     if (!this.open) return;
     this.open = false; $('sign').hidden = true; document.body.classList.remove('writing'); this.box.blur();
-    const text = wrap(this.box.value).slice(0, SIGN_LINES).join('\n'), done = this.done;
+    const text = wrap(this.box.value).slice(0, this.most).join('\n'), done = this.done;
     this.done = null;
     if (keep) done?.(text);
     this.opened(false);
