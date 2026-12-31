@@ -49,6 +49,13 @@ button { cursor: pointer; border: 0; touch-action: manipulation; }
 .alt { display: none; }
 .flying .alt { display: inline; } .flying .alt + span { display: none; }
 #b-place { background: var(--sun) !important; color: #2b1206; }
+/* Choix de la voie devant un aiguillage : au-dessus des boutons d'action, sous le pouce libre. */
+#ways { position: absolute; left: 50%; translate: -50%; bottom: calc(136px + var(--b)); display: grid; grid-template-columns: 104px 104px; gap: 4px; padding: 5px; border-radius: 20px; background: rgb(16 40 60 / .76); pointer-events: auto; touch-action: none; }
+#ways button { height: 66px; padding: 0; border-radius: 16px; background: none; display: grid; place-content: center; justify-items: center; font-size: 14px; line-height: 1.2; font-weight: 800; touch-action: none; }
+#ways button[aria-pressed=true] { background: #4df08a; color: #06341a; }
+#ways button.side[aria-pressed=true] { background: #ff9a2e; color: #3a1d00; }
+.touch #ways { left: auto; translate: none; right: calc(11px + var(--r)); bottom: calc(226px + var(--b)); grid-template-columns: 82px 82px; }
+@media (max-height: 480px) { .touch #ways { right: calc(192px + var(--r)); bottom: calc(18px + var(--b)); } }
 /* Sur écran tactile, la barre passe en haut : les pouces gardent le bas libre. */
 .touch #bar { bottom: auto; top: calc(8px + var(--t)); width: min(10 * 46px + 6px, 100vw - 136px - var(--l) - var(--r)); gap: 2px; padding: 4px; }
 .touch #bar button { padding: 3px; }
@@ -73,7 +80,7 @@ button { cursor: pointer; border: 0; touch-action: manipulation; }
 #lib-grid button { padding: 8px 2px 6px; border-radius: 14px; background: #eaf1f4; display: grid; justify-items: center; gap: 4px; font-size: 14px; line-height: 1.2; touch-action: pan-y; }
 #lib-grid canvas { width: 52px; height: 52px; }
 #lib-grid button[aria-pressed=true] { background: #fff; box-shadow: 0 0 0 3px var(--sun); }
-.library .pad, .library #cross, .library #hint, .library #label, .library #b-view, .library #b-pause { display: none; }
+.library .pad, .library #cross, .library #hint, .library #label, .library #b-view, .library #b-pause, .library #ways { display: none; }
 .touch #lib { bottom: calc(10px + var(--b)); top: calc(72px + var(--t)); height: auto; max-height: 545px; }
 @media (max-width: 660px) { .touch #lib { top: calc(126px + var(--t)); } #lib-tabs button { font-size: 14px; padding: 0 3px; } #lib-families button { font-size: 14px; padding: 0 4px; } }
 

@@ -1,4 +1,4 @@
-import { AIR, BED, BEDS, BRAZIER, CAMPFIRE, CANDLE, FENCE, FLUE, GARLAND, HANGING_LAMP, HEARTH, IS_FLOOR, IS_OPAQUE, IS_SHAPED, IS_SOLID, LIGHT, POST, SIGN, SLAB, STAIRS, SWITCH, T, TABLE_LAMP, TORCH } from './blocks';
+import { AIR, BED, BEDS, BRAZIER, CAMPFIRE, CANDLE, FENCE, FLUE, GARLAND, HANGING_LAMP, HEARTH, IS_FLOOR, IS_OPAQUE, IS_SHAPED, IS_SOLID, LIGHT, POST, SIGN, SLAB, STAIRS, TOGGLE, T, TABLE_LAMP, TORCH } from './blocks';
 import { DX, DZ } from './rails';
 import { box, facing, fixed, register, registerItem, turned, type Near, type Part, type Placed, type Target } from './shapes';
 import type { World } from './world';
@@ -10,7 +10,7 @@ export const isBed = (id: number) => between(id, BED, 8 * BEDS.length);
 export const isSign = (id: number) => between(id, SIGN, 8);
 const isPost = (id: number) => between(id, POST, 6), isHearth = (id: number) => between(id, HEARTH, 8), isCandle = (id: number) => between(id, CANDLE, 8);
 /** Allumé, parmi ce qui peut s'éteindre. */
-export const isLit = (id: number) => SWITCH[id] > id;
+export const isLit = (id: number) => TOGGLE[id] > id;
 /** Feux qui crépitent. */
 export const isFire = (id: number) => id === CAMPFIRE || id === BRAZIER || between(id, HEARTH, 4);
 
@@ -161,18 +161,18 @@ export function planObject(w: World, item: number, hit: Target, yaw: number, fre
 // ---- Allumage ----
 /** Blocs à écrire pour allumer ou éteindre. Un lampadaire change en entier, des cheminées côte à côte ensemble. */
 export function flip(w: World, x: number, y: number, z: number): Placed[] {
-  const id = w.get(x, y, z), out: Placed[] = [{ x, y, z, id: SWITCH[id] }];
+  const id = w.get(x, y, z), out: Placed[] = [{ x, y, z, id: TOGGLE[id] }];
   if (isPost(id)) {
     const low = y - ((id - POST) % 3);
-    return [0, 1, 2].filter(k => isPost(w.get(x, low + k, z))).map(k => ({ x, y: low + k, z, id: SWITCH[w.get(x, low + k, z)] }));
+    return [0, 1, 2].filter(k => isPost(w.get(x, low + k, z))).map(k => ({ x, y: low + k, z, id: TOGGLE[w.get(x, low + k, z)] }));
   }
   if (isHearth(id)) for (const e of [LEFT[(id - HEARTH) & 3], LEFT[(id - HEARTH) & 3] ^ 1])
-    for (let k = 1; k < 32 && w.get(x + DX[e] * k, y, z + DZ[e] * k) === id; k++) out.push({ x: x + DX[e] * k, y, z: z + DZ[e] * k, id: SWITCH[id] });
+    for (let k = 1; k < 32 && w.get(x + DX[e] * k, y, z + DZ[e] * k) === id; k++) out.push({ x: x + DX[e] * k, y, z: z + DZ[e] * k, id: TOGGLE[id] });
   return out;
 }
 /** Toucher cet objet l'allume ou l'éteint, au lieu de poser le bloc tenu. */
 export function touchLight(hit: Target, holding: number): boolean {
-  if (!SWITCH[hit.id]) return false;
+  if (!TOGGLE[hit.id]) return false;
   if (holding === CANDLE && isCandle(hit.id) && (hit.id - CANDLE) % 4 < 3) return false;
   if (!isHearth(hit.id)) return true;
   // Une cheminée est aussi un mur : seule son ouverture s'allume, on construit sur les autres côtés.

@@ -1,5 +1,5 @@
 import { TRAIN, WAGON } from './blocks';
-import { DX, DZ, isSlope, link, railAt, railLength, railPoint, SHAPES, type End } from './rails';
+import { DX, DZ, flipped, isJunction, isSlope, isSwitch, link, railAt, railLength, railPoint, routesOf, SHAPES, switchState, type End } from './rails';
 import { chunkKey, type Vec, type World } from './world';
 
 /** Position d'une voiture sur la voie. `head` et `tail` sont les côtés de la case vers l'avant et l'arrière du convoi. */
@@ -7,9 +7,16 @@ interface Spot { x: number; y: number; z: number; head: number; tail: number; s:
 export interface Car extends Spot { kind: number; /** Tournée dans l'autre sens que le convoi. */ rev: boolean }
 export interface Pose3 { x: number; y: number; z: number; yaw: number; pitch: number }
 interface Convoy { cars: Car[]; v: number }
+/** Case occupée par un convoi, et voie qu'il y suit. */
+interface Lock { x: number; y: number; z: number; shape: number; c: Convoy }
+const cell = (p: { x: number; y: number; z: number }) => `${p.x},${p.y},${p.z}`;
+/** Aiguillage que le conducteur va prendre par l'entrée. */
+export interface Ahead { x: number; y: number; z: number; id: number; /** La voie déviée part à droite. */ right: boolean; turned: boolean }
 export type SavedCar = [kind: number, x: number, y: number, z: number, head: number, tail: number, s: number, rev: number];
 
 /** Distance entre deux voitures, demi-longueur gardée libre en bout de voie, hauteur du dessus du rail. */
+/** `REACH` : longueur du train devant et derrière le centre des voitures de bout ; plus petit que HALF, pour qu'un train arrêté devant une jonction la laisse libre. */
+const REACH = 0.49;
 const SPACING = 1.32, HALF = 0.5, TOP = 0.11, AXLE = 0.36;
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 export const isCar = (id: number) => id === TRAIN || id === WAGON;
@@ -22,7 +29,9 @@ export class Trains {
   private convoys: Convoy[] = [];
   /** Distance parcourue par chaque voiture, pour les roues. */
   readonly rolled = new WeakMap<Car, number>();
-  constructor(private world: World, private on: { lost(at: Pose3, kind: number): void; coupled(): void; bump(speed: number): void }) {}
+  constructor(private world: World, private on: { lost(at: Pose3, kind: number): void; coupled(): void; bump(speed: number): void; /** Un train venu de l'autre branche a basculé l'aiguillage. */ switched(at: Vec): void }) {}
+  /** Cases sous les trains, refaites à chaque image : un aiguillage occupé est verrouillé. */
+  private locks = new Map<string, Lock>();
 
   get cars(): Car[] { return this.convoys.flatMap(c => c.cars); }
   private of(car: Car): Convoy | undefined { return this.convoys.find(c => c.cars.includes(car)); }
@@ -32,15 +41,24 @@ export class Trains {
 
   // ---- Déplacement sur la voie ----
   private ends(p: Spot): { shape: number; tail: End; head: End } | null {
-    const shape = railAt(this.world, p.x, p.y, p.z);
-    if (shape < 0) return null;
+    const routes = routesOf(this.world.get(p.x, p.y, p.z));
+    if (!routes.length) return null;
+    // Sur une jonction, la voiture reste sur la voie par laquelle elle est entrée.
+    let shape = routes[0];
+    if (routes.length > 1) {
+      const has = (s: number, d: number) => SHAPES[s].some(q => q.d === d);
+      shape = routes.find(s => has(s, p.head) && has(s, p.tail)) ?? routes.find(s => has(s, p.head) || has(s, p.tail)) ?? shape;
+    }
     const [a, b] = SHAPES[shape];
     // Si le rail a changé de forme sous la voiture, on garde le côté qui existe encore.
     const ahead = b.d === p.head || (a.d !== p.head && a.d === p.tail);
     return ahead ? { shape, tail: a, head: b } : { shape, tail: b, head: a };
   }
-  /** Avance (ou recule) de `ds`. Renvoie la distance réellement parcourue. */
-  private advance(p: Spot, ds: number): number {
+  /**
+   * Avance (ou recule) de `ds`. Renvoie la distance réellement parcourue.
+   * `by` : convoi qui avance, arrêté devant une jonction où un autre passe en travers. `enter` : appelé dans chaque nouvelle case, renvoie vrai pour arrêter.
+   */
+  private advance(p: Spot, ds: number, by?: Convoy, enter?: (p: Spot) => boolean | void): number {
     let left = Math.abs(ds), done = 0;
     const fwd = ds > 0;
     for (let guard = 0; guard < 64; guard++) {
@@ -54,9 +72,11 @@ export class Trains {
       const n = link(this.world, p.x, p.y, p.z, fwd ? q.head : q.tail);
       // Il faut deux blocs de haut pour passer.
       if (!n || this.world.solid(n.x, n.y + 1, n.z) || (isSlope(n.shape) && this.world.solid(n.x, n.y + 2, n.z))) return done;
+      if (by && this.crossed(n, n.shape, by)) return done;
       const into = SHAPES[n.shape][n.end].d, out = SHAPES[n.shape][1 - n.end].d;
       p.x = n.x; p.y = n.y; p.z = n.z;
       p.head = fwd ? out : into; p.tail = fwd ? into : out; p.s = fwd ? 0 : railLength(n.shape);
+      if (enter?.(p)) return done;
     }
     return done;
   }
@@ -66,7 +86,59 @@ export class Trains {
     const [x, y, z] = railPoint(q.tail, q.head, Math.min(1, Math.max(0, p.s / railLength(q.shape))));
     return [p.x + x, p.y + y + TOP, p.z + z];
   }
-  private moved(p: Spot, ds: number): [Spot, number] { const c = { x: p.x, y: p.y, z: p.z, head: p.head, tail: p.tail, s: p.s }; return [c, this.advance(c, ds)]; }
+  private moved(p: Spot, ds: number, by?: Convoy, enter?: (p: Spot) => boolean | void): [Spot, number] { const c = { x: p.x, y: p.y, z: p.z, head: p.head, tail: p.tail, s: p.s }; return [c, this.advance(c, ds, by, enter)]; }
+
+  // ---- Aiguillages et croisements ----
+  /** Un autre convoi occupe cette jonction sur l'autre voie. */
+  private crossed(at: { x: number; y: number; z: number }, shape: number, ...mine: Convoy[]): boolean {
+    const l = this.locks.get(cell(at));
+    return !!l && !mine.includes(l.c) && l.shape !== shape && isJunction(this.world.get(at.x, at.y, at.z));
+  }
+  /** Un train est sur cette case, même entre deux voitures. */
+  busy(x: number, y: number, z: number): boolean { return this.locks.has(cell({ x, y, z })); }
+  /** Met l'aiguillage sur la voie que suit un train. */
+  private align(x: number, y: number, z: number, shape: number): void {
+    const id = this.world.get(x, y, z), routes = routesOf(id);
+    if (isSwitch(id) && routes[1] === shape && this.world.apply({ x, y, z, id: flipped(id) })) this.on.switched({ x, y, z });
+  }
+  /** Note les cases sous le convoi, et y met les aiguillages dans le bon sens. */
+  private occupy(c: Convoy): void {
+    for (const [k, l] of this.locks) if (l.c === c) this.locks.delete(k);
+    const seen: Omit<Lock, 'c'>[] = [], note = (list: Omit<Lock, 'c'>[]) => (p: Spot) => { const q = this.ends(p); if (q) list.push({ x: p.x, y: p.y, z: p.z, shape: q.shape }); };
+    c.cars.forEach(note(seen));
+    this.moved(c.cars[0], REACH, undefined, note(seen)); this.moved(c.cars[c.cars.length - 1], -REACH, undefined, note(seen));
+    for (let i = 1; i < c.cars.length; i++) {
+      let between: Omit<Lock, 'c'>[] = [];
+      const at = this.point(this.moved(c.cars[i], SPACING, undefined, note(between))[0]), front = this.point(c.cars[i - 1]);
+      // L'aiguillage a bougé sous le train : on retrouve la voie en partant de l'autre voiture.
+      if (Math.hypot(at[0] - front[0], at[1] - front[1], at[2] - front[2]) > 0.1) { between = []; this.moved(c.cars[i - 1], -SPACING, undefined, note(between)); }
+      seen.push(...between);
+    }
+    for (const s of seen) if (!this.locks.has(cell(s))) { this.locks.set(cell(s), { ...s, c }); this.align(s.x, s.y, s.z, s.shape); }
+  }
+  private occupyAll(): void { this.locks.clear(); for (const c of this.convoys) if (c.cars.every(k => this.loaded(k))) this.occupy(c); }
+  /** Prochain aiguillage que le train de `rider` abordera par l'entrée et qui peut encore changer. */
+  ahead(rider: Car): Ahead | null {
+    const c = this.of(rider), loco = rider.kind === TRAIN ? rider : c?.cars.find(k => k.kind === TRAIN);
+    if (!c || (!loco && Math.abs(c.v) < 0.2)) return null;
+    const fwd = Math.abs(c.v) > 0.2 ? c.v > 0 : !loco!.rev;
+    let found: Ahead | null = null;
+    this.moved(fwd ? c.cars[0] : c.cars[c.cars.length - 1], (fwd ? 1 : -1) * Math.max(12, Math.abs(c.v) * 2.5), undefined, p => {
+      const id = this.world.get(p.x, p.y, p.z);
+      if (!isSwitch(id) || switchState(id).trunk !== (fwd ? p.tail : p.head)) return false;
+      const lock = this.locks.get(cell(p));
+      if (lock) return lock.c !== c;
+      const { right, turned } = switchState(id);
+      found = { x: p.x, y: p.y, z: p.z, id, right, turned };
+      return true;
+    });
+    return found;
+  }
+  /** Points le long de la voie choisie, de l'approche de l'aiguillage jusqu'après lui. */
+  route(x: number, y: number, z: number): [number, number, number][] {
+    const id = this.world.get(x, y, z), { trunk, side, turned } = switchState(id), from: Spot = { x, y, z, head: turned ? side : trunk ^ 1, tail: trunk, s: 0 };
+    return Array.from({ length: 25 }, (_, i) => this.point(this.moved(from, -1 + i * 0.14)[0]));
+  }
 
   /** Place et orientation à l'écran, à partir des deux essieux. L'avant d'une voiture est vers -z. */
   pose(car: Car): Pose3 {
@@ -83,12 +155,12 @@ export class Trains {
   }
   /** Répartit les voitures à intervalle régulier autour de l'une d'elles. Ne change rien si la place manque. */
   private layout(cars: Car[]): boolean {
-    const others = this.cars.filter(c => !cars.includes(c)).map(c => this.point(c));
+    const others = this.cars.filter(c => !cars.includes(c)).map(c => this.point(c)), mine = this.convoys.filter(c => c.cars.some(k => cars.includes(k)));
     for (let a = cars.length - 1; a >= 0; a--) {
       const spots: Spot[] = [];
       let ok = true;
       cars.forEach((_, i) => { const d = (a - i) * SPACING, [p, got] = this.moved(cars[a], d); if (got < Math.abs(d) - 1e-6) ok = false; spots.push(p); });
-      if (!ok) continue;
+      if (!ok || spots.some(p => { const q = this.ends(p); return q && this.crossed(p, q.shape, ...mine); })) continue;
       const pts = spots.map(p => this.point(p)), near = (p: number[], q: number[]) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 0.7;
       if (pts.some((p, i) => others.some(q => near(p, q)) || pts.some((q, j) => j > i && near(p, q)))) continue;
       cars.forEach((c, i) => Object.assign(c, spots[i]));
@@ -98,13 +170,15 @@ export class Trains {
   }
   /** Accroche le convoi que la tête de `c` touche, s'il est sur la même voie. */
   private couple(c: Convoy): boolean {
-    const probe = this.moved(c.cars[0], 0)[0];
+    const probe = this.moved(c.cars[0], 0)[0], way: Lock[] = [];
     for (let d = 0; d < SPACING; d += 0.06) {
-      if (this.advance(probe, 0.06) < 0.059) return false;
+      if (this.advance(probe, 0.06, c, p => { const q = this.ends(p); if (q) way.push({ x: p.x, y: p.y, z: p.z, shape: q.shape, c }); }) < 0.059) return false;
       for (const o of this.convoys) {
         if (o === c) continue;
         const hit = o.cars.find(k => k.x === probe.x && k.y === probe.y && k.z === probe.z && Math.hypot(...this.point(k).map((v, i) => v - this.point(probe)[i])) < 0.07);
         if (!hit) continue;
+        // Les deux trains se touchent par-dessus un aiguillage : il doit suivre cette voie.
+        for (const l of way) this.align(l.x, l.y, l.z, l.shape);
         const flipped = hit.head !== probe.head;
         if (flipped) this.flip(o);
         if (o.cars[o.cars.length - 1] !== hit || !this.layout([...o.cars, ...c.cars])) { if (flipped) this.flip(o); return false; }
@@ -124,16 +198,20 @@ export class Trains {
 
   /** Pose une voiture sur un rail, tournée comme le joueur. Elle s'accroche toute seule à un train tout proche. */
   place(kind: number, x: number, y: number, z: number, yaw: number): 'ok' | 'coupled' | 'full' {
-    const shape = railAt(this.world, x, y, z);
-    if (shape < 0) return 'full';
-    const [a, b] = SHAPES[shape], dot = (e: End) => -Math.sin(yaw) * DX[e.d] - Math.cos(yaw) * DZ[e.d];
+    const routes = routesOf(this.world.get(x, y, z)), dot = (e: End) => -Math.sin(yaw) * DX[e.d] - Math.cos(yaw) * DZ[e.d];
+    if (!routes.length) return 'full';
+    // Sur un croisement, la voie dans laquelle le joueur regarde ; sur un aiguillage, celle qui est choisie.
+    const shape = isSwitch(this.world.get(x, y, z)) ? routes[0] : [...routes].sort((p, q) => Math.max(...SHAPES[q].map(dot)) - Math.max(...SHAPES[p].map(dot)))[0];
+    if (this.crossed({ x, y, z }, shape)) return 'full';
+    const [a, b] = SHAPES[shape];
     const [head, tail] = dot(a) > dot(b) ? [a, b] : [b, a];
     const car: Car = { kind, x, y, z, head: head.d, tail: tail.d, s: railLength(shape) / 2, rev: false }, p = this.point(car);
     if (this.cars.some(c => { const q = this.point(c); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 0.7; })) return 'full';
     const c: Convoy = { cars: [car], v: 0 };
     this.convoys.push(c); this.note(car, true);
-    if (this.coupleBothEnds(c)) return 'coupled';
-    return 'ok';
+    const coupled = this.coupleBothEnds(c);
+    this.occupyAll();
+    return coupled ? 'coupled' : 'ok';
   }
   /** Ajoute une voiture au bout du convoi, du côté de la voiture visée si possible. */
   append(kind: number, near: Car): boolean {
@@ -144,7 +222,7 @@ export class Trains {
       const end = atFront ? c.cars[0] : c.cars[c.cars.length - 1], [spot, got] = this.moved(end, atFront ? SPACING : -SPACING);
       if (got < SPACING - 1e-6) continue;
       const car: Car = { ...spot, kind, rev: end.rev && end.kind === kind }, cars = atFront ? [car, ...c.cars] : [...c.cars, car];
-      if (this.layout(cars)) { c.cars = cars; this.note(car, true); return true; }
+      if (this.layout(cars)) { c.cars = cars; this.note(car, true); this.occupyAll(); return true; }
     }
     return false;
   }
@@ -168,6 +246,7 @@ export class Trains {
     if (!c) return;
     const i = c.cars.indexOf(car), parts = [c.cars.slice(0, i), c.cars.slice(i + 1)].filter(p => p.length);
     this.convoys.splice(this.convoys.indexOf(c), 1, ...parts.map(cars => ({ cars, v: c.v })));
+    this.occupyAll();
   }
 
   // ---- Simulation ----
@@ -178,6 +257,7 @@ export class Trains {
       const h = this.world.history;
       h.within(h.culprit(car.x, car.y, car.z), () => this.remove(car)); this.on.lost(at, car.kind);
     }
+    this.occupyAll();
     for (const c of [...this.convoys]) {
       if (!this.convoys.includes(c)) continue;
       if (!c.cars.every(k => this.loaded(k))) { c.v = 0; continue; }
@@ -201,13 +281,15 @@ export class Trains {
   private roll(c: Convoy, ds: number): void {
     const back = ds < 0, want = Math.abs(ds), sign = back ? -1 : 1;
     const lead = back ? c.cars[c.cars.length - 1] : c.cars[0];
-    const go = Math.max(0, Math.min(want, this.moved(lead, sign * (want + HALF))[1] - HALF));
+    const go = Math.max(0, Math.min(want, this.moved(lead, sign * (want + HALF), c)[1] - HALF));
     const next = c.cars.map(k => this.moved(k, sign * go));
     if (go < 1e-6 || next.some(([, got]) => got < go - 1e-6)) { this.stop(c); return; }
     c.cars.forEach((k, i) => { Object.assign(k, next[i][0]); this.rolled.set(k, (this.rolled.get(k) ?? 0) + sign * go * (k.rev ? -1 : 1)); });
     if (back) this.flip(c);
-    if (this.couple(c)) this.on.coupled();
+    const joined = this.couple(c);
+    if (joined) this.on.coupled();
     if (back) this.flip(c);
+    if (joined) this.occupyAll(); else this.occupy(c);
     if (go < want - 1e-6) this.stop(c);
   }
   private stop(c: Convoy): void { if (Math.abs(c.v) > 1.5) this.on.bump(Math.abs(c.v)); c.v = 0; }
