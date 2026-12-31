@@ -8,6 +8,7 @@ import { EYE, Player } from './player';
 import { keepStorage, setupPwa } from './pwa';
 import { placeRail, watchRails } from './rails';
 import { boom, chuff, sound, thud, unlockSound, whistle } from './sound';
+import { CharacterScreen } from './character';
 import { Cloud } from './cloud';
 import { loadPrefs, local, savePrefs, Store, toEdits, type SavedPlayer } from './storage';
 import { CS, H, SEA } from './terrain';
@@ -27,6 +28,9 @@ async function boot(): Promise<void> {
   let view: WorldView;
   try { view = new WorldView(canvas); }
   catch (e) { console.error(e); $('status').textContent = "Ce navigateur n'arrive pas à afficher la 3D (WebGL 2). Essaie avec une version récente de Chrome, Firefox, Edge ou Safari."; return; }
+
+  /** L'apparence appartient au joueur : la même dans tous ses mondes. */
+  const character = new CharacterScreen($('character'), look => view.avatar.dress(look));
 
   const store = await Store.open(), prefs = loadPrefs();
   type Opened = NonNullable<Awaited<ReturnType<Store['load']>>>;
@@ -351,6 +355,8 @@ async function boot(): Promise<void> {
   const frame = (now: number) => {
     requestAnimationFrame(frame);
     const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
+    // L'écran « Mon personnage » cache tout le monde : inutile de le dessiner derrière.
+    if (ready && character.open) return;
     view.stream(player.x, player.z, ready ? (input.touch ? 5 : 7) : 24);
     if (!ready) {
       const p = view.progress(player.x, player.z);
