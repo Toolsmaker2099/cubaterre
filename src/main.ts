@@ -129,12 +129,14 @@ async function boot(): Promise<void> {
     const r = canvas.getBoundingClientRect();
     ray.setFromCamera(at ? new THREE.Vector2(((at.x - r.left) / r.width) * 2 - 1, 1 - ((at.y - r.top) / r.height) * 2) : new THREE.Vector2(), view.camera);
     const { origin, direction } = ray.ray, eye = new THREE.Vector3(player.x, player.y + EYE, player.z);
-    let from = eye, dir = direction;
+    let from = eye, dir = direction, reach = REACH;
     // De face, le centre de l'écran montre le personnage : on vise alors ce que lui regarde.
     if (prefs.eyes === 'face' && !at) dir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(player.pitch, player.yaw, 0, 'YXZ'));
+    // Un doigt vise ce qu'il touche, même si la caméra est loin et que le bloc est devant le personnage.
+    else if (at) { from = origin; reach += Math.max(0, eye.sub(origin).dot(direction)); }
     // En vue extérieure, le rayon part de la hauteur du personnage, pas des blocs situés entre lui et la caméra.
     else from = origin.addScaledVector(direction, Math.max(0, eye.sub(origin).dot(direction)));
-    const block = world.raycast(from, dir, REACH, water), car = trains.pick(from, dir, REACH, ride);
+    const block = world.raycast(from, dir, reach, water), car = trains.pick(from, dir, reach, ride);
     return car && (!block || car.t < block.t) ? { block: null, car: car.car } : { block, car: null };
   };
   const board = (car: Car) => {
@@ -172,14 +174,22 @@ async function boot(): Promise<void> {
       chuff(Math.hypot(p.x - player.x, p.y - player.y, p.z - player.z), Math.abs(trains.speed(c)));
     }
   };
-  const placeCamera = () => view.follow(player, EYE, prefs.eyes);
+  /** Zoom visé : gardé d'une partie à l'autre en vue extérieure, remis à 1 dans les yeux. `zoom` le rejoint en douceur. */
+  let scope = 1, zoom = prefs.zoom, zoomTimer = 0;
+  const zoomGoal = () => (prefs.eyes === 'yeux' ? scope : prefs.zoom);
+  const zoomBy = (k: number) => {
+    if (prefs.eyes === 'yeux') { scope = Math.max(1, Math.min(5, scope * k)); return; }
+    prefs.zoom = Math.max(0.3, Math.min(2.2, prefs.zoom * k));
+    clearTimeout(zoomTimer); zoomTimer = setTimeout(() => savePrefs(prefs), 400);
+  };
+  const placeCamera = () => view.follow(player, EYE, prefs.eyes, zoom);
   const setEyes = (e: Eyes) => { prefs.eyes = e; document.body.classList.toggle('front', e === 'face'); };
   setEyes(prefs.eyes);
   // Après être monté ou avoir posé une voiture, garder le bouton enfoncé ne doit plus rien poser.
   let lastPlace = 0, spent = false;
   const input = new Input(canvas, {
     look(dx, dy) {
-      const k = 0.0023 * prefs.sensitivity;
+      const k = 0.0023 * prefs.sensitivity / (prefs.eyes === 'yeux' ? zoom : 1);
       player.yaw -= dx * k; player.pitch = Math.max(-1.55, Math.min(1.55, player.pitch - dy * k));
     },
     act(kind, at) {
@@ -231,9 +241,10 @@ async function boot(): Promise<void> {
     toggleFly() { leave(); player.flying = !player.flying; if (player.flying) player.vy = 3; },
     changeView() {
       const next: Record<Eyes, Eyes> = { dos: 'face', face: 'yeux', yeux: 'dos' };
-      setEyes(next[prefs.eyes]); savePrefs(prefs);
+      setEyes(next[prefs.eyes]); savePrefs(prefs); scope = 1; zoom = zoomGoal();
       toast({ dos: 'Vue de derrière', face: 'Vue de face', yeux: 'Vue par ses yeux' }[prefs.eyes]);
     },
+    zoom: k => { if (playing) zoomBy(k); },
     slot: n => { if (n < PALETTE.length) select(n); },
     slotBy: d => select((slot + d + PALETTE.length) % PALETTE.length),
     pause: () => pause(),
@@ -364,6 +375,9 @@ async function boot(): Promise<void> {
       if (ride && (go.up || go.down || !trains.has(ride))) leave();
       trains.update(dt, ride, -go.z, go.fast);
       if (ride) followRide(dt); else { player.update(dt, go); puffAt += dt * 4; }
+      const zk = input.zoomKeys();
+      if (zk) zoomBy(Math.exp(zk * dt * 1.6));
+      zoom += (zoomGoal() - zoom) * (1 - Math.exp(-dt * 16));
       steam(); fluid.update(dt); tnt.update(dt); placeCamera();
       shake = Math.max(0, shake - dt * 2);
       if (shake) { view.camera.rotation.x += Math.sin(now / 17) * shake * 0.03; view.camera.rotation.z = Math.sin(now / 23) * shake * 0.03; }
