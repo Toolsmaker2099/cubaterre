@@ -163,10 +163,10 @@ export class Store {
   }
 }
 
-export interface Prefs { distance: number | null; sensitivity: number; time: 'jour' | 'soir' | 'nuit'; sound: boolean; eyes: 'yeux' | 'dos' | 'face' }
+export interface Prefs { distance: number | null; sensitivity: number; time: 'jour' | 'soir' | 'nuit'; sound: boolean; eyes: 'yeux' | 'dos' | 'face'; zoom: number }
 const PREFS = 'cubaterre.reglages';
 export function loadPrefs(): Prefs {
-  const base: Prefs = { distance: null, sensitivity: 1, time: 'jour', sound: true, eyes: 'dos' };
+  const base: Prefs = { distance: null, sensitivity: 1, time: 'jour', sound: true, eyes: 'dos', zoom: 1 };
   try { return { ...base, ...JSON.parse(localStorage.getItem(PREFS) ?? '{}') }; } catch { return base; }
 }
 export function savePrefs(p: Prefs): void { try { localStorage.setItem(PREFS, JSON.stringify(p)); } catch { /* réglages non conservés */ } }

@@ -189,7 +189,16 @@ export class WorldView {
     this.renderer.setPixelRatio(ratio); this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     // En portrait, on élargit l'angle vertical pour garder une vue confortable.
-    this.camera.fov = w < h ? 84 : 72;
+    this.fov = w < h ? 84 : 72;
+    this.lens(this.magnify);
+  }
+
+  private fov = 72;
+  private magnify = 1;
+  /** Grossit l'image comme une longue-vue, en resserrant l'angle de vue. */
+  private lens(m: number): void {
+    this.magnify = m;
+    this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(this.fov) / 2) / m));
     this.camera.updateProjectionMatrix();
   }
 
@@ -279,15 +288,18 @@ export class WorldView {
   /**
    * Place la caméra : dans les yeux du personnage, derrière lui ou devant lui.
    * En vue extérieure, elle se rapproche s'il y a un mur derrière.
+   * `zoom` change la distance en vue extérieure, et grossit l'image dans les yeux.
    */
-  follow(p: Pose, eye: number, eyes: Eyes): void {
+  follow(p: Pose, eye: number, eyes: Eyes, zoom = 1): void {
+    const m = eyes === 'yeux' ? zoom : 1;
+    if (m !== this.magnify) this.lens(m);
     const cam = this.camera, y = p.y + eye;
     cam.rotation.set(eyes === 'face' ? -p.pitch : p.pitch, p.yaw + (eyes === 'face' ? Math.PI : 0), 0);
     cam.position.set(p.x, y, p.z);
     let dist = 0;
     if (eyes !== 'yeux') {
       const back = new THREE.Vector3(0, 0, 1).applyEuler(cam.rotation), right = new THREE.Vector3(1, 0, 0).applyEuler(cam.rotation);
-      const max = eyes === 'dos' ? 4.4 : 3.4, side = eyes === 'dos' ? 0.6 : 0, up = eyes === 'dos' ? 0.3 : -0.2;
+      const max = (eyes === 'dos' ? 4.4 : 3.4) / zoom, side = eyes === 'dos' ? 0.6 : 0, up = eyes === 'dos' ? 0.3 : -0.2;
       const at = (d: number) => { const k = d / max; return new THREE.Vector3(p.x + back.x * d + right.x * side * k, y + back.y * d + up * k, p.z + back.z * d + right.z * side * k); };
       const clear = (v: THREE.Vector3) => {
         for (const a of [-0.17, 0.17]) for (const b of [-0.17, 0.17]) for (const c of [-0.17, 0.17]) if (this.world.solid(Math.floor(v.x + a), Math.floor(v.y + b), Math.floor(v.z + c))) return false;
