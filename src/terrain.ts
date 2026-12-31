@@ -87,8 +87,8 @@ export class Terrain {
     return [[4, 0], [-4, 0], [0, 4], [0, -4]].every(([a, b]) => { const n = this.height(x + a, z + b); return n > SEA && Math.abs(n - h) <= 3; });
   }
 
-  generate(cx: number, cz: number): Uint8Array {
-    const d = new Uint8Array(VOL), ox = cx * CS, oz = cz * CS;
+  generate(cx: number, cz: number): Uint16Array {
+    const d = new Uint16Array(VOL), ox = cx * CS, oz = cz * CS;
     // Bruit 3D calculé tous les 4 blocs puis interpolé, pour rester léger sur téléphone.
     const G = 5, GY = H / 4 + 1, f1 = new Float32Array(G * G * GY), f2 = new Float32Array(G * G * GY);
     for (let y = 0; y < GY; y++) for (let z = 0; z < G; z++) for (let x = 0; x < G; x++) {
@@ -118,7 +118,7 @@ export class Terrain {
     return d;
   }
 
-  private tree(d: Uint8Array, x: number, h: number, z: number, wx: number, wz: number, conifer: boolean): void {
+  private tree(d: Uint16Array, x: number, h: number, z: number, wx: number, wz: number, conifer: boolean): void {
     const grove = this.c.n2(wx / 40 - 8, wz / 40 + 3);
     const many = this.kind === 'desert' || this.kind === 'iles' ? 0.03 : grove > 0.12 ? 0.022 : 0.004;
     if (hash2(this.seed, wx, wz) > many) return;

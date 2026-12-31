@@ -29,6 +29,12 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 - `src/trains.ts` : convois qui suivent la voie, accrochage, conduite. Les voitures ne sont pas des blocs : elles sont sauvegardées sous la clé `trains`.
 - `src/trainview.ts` : modèles de la locomotive et du wagon.
 
+## Formes
+- `src/shapes.ts` : tout bloc qui ne remplit pas sa case (escalier, demi-bloc, barrière, portillon, porte, trappe, échelle) est une liste de boîtes en seizièmes de case. Dessin, icône, objet en main, collisions, visée et contour en découlent.
+- Identifiants 80 à 180, orientation et état compris ; prochains libres : 181 à 199, puis dès 210 (200 à 209 réservés aux explosifs). L'angle des escaliers et les raccords des barrières ne sont pas enregistrés : ils se déduisent des voisins.
+- Nouvel objet (torche, lampe...) : identifiants et nom dans `src/blocks.ts` (`shaped`, avec `glow` s'il éclaire), une ligne `register` dans `src/shapes.ts`, puis `LIBRARY`. Si sa pose dépend du regard ou d'un mur, l'ajouter à `plan()`.
+- Les morceaux sont en 16 bits et la couche de texture en 8 bits (256 au plus). Un identifiant inconnu, venu d'une version plus récente, est affiché comme de l'air mais reste dans la sauvegarde.
+
 ## Sauvegarde en ligne
 - `src/cloud.ts` rapproche les mondes de l'appareil et leur copie dans le Worker Cloudflare « sauvegarde », partagé avec d'autres applis. Son adresse publique est dans `.env` ; vide, la fonction est masquée. Aucun secret dans ce dépôt.
 - Le joueur a un code (16 caractères, tiré au hasard). Sous ce code : le sommaire de ses mondes. Chaque monde est rangé sous un code calculé à partir du premier.

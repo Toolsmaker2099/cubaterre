@@ -1,27 +1,47 @@
-import { IS_WATER, waterHeight } from './blocks';
+import { IS_WATER, LADDER, TRAPDOOR, waterHeight } from './blocks';
 import { H } from './terrain';
+import type { Part } from './shapes';
 import type { World } from './world';
 
 /** Ce que le joueur demande, quelle que soit la source (clavier, tactile, et plus tard manette). */
 export interface Intent { x: number; z: number; up: boolean; down: boolean; fast: boolean }
-const R = 0.3, TALL = 1.8, EPS = 1e-4;
+const R = 0.3, TALL = 1.8, EPS = 1e-4, STEP = 0.6;
 export const EYE = 1.62;
 
 export class Player {
   x = 0; y = 60; z = 0; vx = 0; vy = 0; vz = 0; yaw = 0; pitch = 0;
   flying = false; grounded = false; autoJump = false;
+  /** Écart entre la hauteur affichée et la vraie : une marche se monte en douceur. */
+  sink = 0;
   constructor(public world: World) {}
 
   private free(x: number, y: number, z: number): boolean {
-    for (let a = Math.floor(x - R); a <= Math.floor(x + R); a++) for (let c = Math.floor(z - R); c <= Math.floor(z + R); c++)
-      for (let b = Math.floor(y); b <= Math.floor(y + TALL); b++) if (this.world.solid(a, b, c)) return false;
-    return true;
+    return !this.world.blocked(x - R, y, z - R, x + R, y + TALL, z + R);
   }
   fits(x: number, y: number, z: number): boolean { return this.free(x, y, z); }
-  /** Le bloc (x, y, z) chevaucherait-il le joueur ? */
-  overlaps(x: number, y: number, z: number): boolean {
-    return x < this.x + R && x + 1 > this.x - R && z < this.z + R && z + 1 > this.z - R && y < this.y + TALL && y + 1 > this.y + EPS;
+  /** Ces boîtes, dans la case (x, y, z), chevaucheraient-elles le joueur ? */
+  overlaps(x: number, y: number, z: number, parts: readonly Part[]): boolean {
+    return parts.some(({ b }) => x + b[0] / 16 < this.x + R && x + b[3] / 16 > this.x - R && z + b[2] / 16 < this.z + R && z + b[5] / 16 > this.z - R && y + b[1] / 16 < this.y + TALL && y + b[4] / 16 > this.y + EPS);
   }
+  /** Se décale un peu si une porte vient de bouger sur le joueur. Renvoie faux s'il n'y a pas la place. */
+  makeRoom(): boolean {
+    for (let r = 0; r <= 0.8; r += 0.1) for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (this.free(this.x + a * r, this.y, this.z + b * r)) { this.x += a * r; this.z += b * r; return true; }
+    return false;
+  }
+  /** Sur une échelle, ou dans l'ouverture d'une trappe posée au-dessus d'une échelle. */
+  private climbable(): boolean {
+    const x = Math.floor(this.x), y = Math.floor(this.y), z = Math.floor(this.z), id = this.world.get(x, y, z), ladder = (b: number) => b >= LADDER && b < LADDER + 4;
+    return ladder(id) || (id >= TRAPDOOR + 8 && id < TRAPDOOR + 16 && ladder(this.world.get(x, y - 1, z)));
+  }
+  /** Monte une marche basse (demi-bloc, escalier) sans sauter. */
+  private stepUp(nx: number, nz: number): boolean {
+    if (!this.free(this.x, this.y + STEP, this.z) || !this.free(nx, this.y + STEP, nz)) return false;
+    const f = this.world.floorUnder(nx - R, nz - R, nx + R, nz + R, this.y + STEP, STEP);
+    if (f === null) return false;
+    this.x = nx; this.z = nz; this.settle(f);
+    return true;
+  }
+  private settle(floor: number): void { const y = floor + EPS; this.sink += y - this.y; this.y = y; }
   unstick(): void { while (this.y < H && !this.free(this.x, this.y, this.z)) this.y = Math.floor(this.y) + 1 + EPS; }
   submerged(y: number, px = this.x, pz = this.z): boolean {
     const x = Math.floor(px), z = Math.floor(pz), b = Math.floor(y), id = this.world.get(x, b, z);
@@ -29,7 +49,8 @@ export class Player {
   }
 
   update(dt: number, i: Intent): void {
-    const wet = this.submerged(this.y + 0.4);
+    const wet = this.submerged(this.y + 0.4), climb = !this.flying && !wet && this.climbable(), stood = this.grounded && !this.flying && !i.up;
+    this.sink *= Math.exp(-dt * 14);
     const speed = this.flying ? (i.fast ? 22 : 11) : wet ? 3.2 : i.fast ? 7 : 4.6;
     const len = Math.max(1, Math.hypot(i.x, i.z)), s = Math.sin(this.yaw), c = Math.cos(this.yaw);
     const tx = ((i.x * c + i.z * s) / len) * speed, tz = ((-i.x * s + i.z * c) / len) * speed;
@@ -37,6 +58,7 @@ export class Player {
     this.vx += (tx - this.vx) * k; this.vz += (tz - this.vz) * k;
     if (this.flying) this.vy += (((i.up ? 1 : 0) - (i.down ? 1 : 0)) * (i.fast ? 14 : 9) - this.vy) * k;
     else if (wet) this.vy += ((i.up ? 4.2 : i.down ? -4 : -1.2) - this.vy) * (1 - Math.exp(-dt * 5));
+    else if (climb && !this.grounded) this.vy = i.up ? 3.4 : i.down ? -3.4 : Math.max(this.vy - 27 * dt, -2.2);
     else {
       this.vy = Math.max(-48, this.vy - 27 * dt);
       if (i.up && this.grounded) this.vy = 8.6;
@@ -46,20 +68,27 @@ export class Player {
     let bumped = false;
     for (let n = 0; n < steps; n++) {
       const nx = this.x + this.vx * h;
-      if (this.free(nx, this.y, this.z)) this.x = nx; else { bumped = true; if (!this.slack(nx, this.z)) this.vx = 0; }
+      if (this.free(nx, this.y, this.z)) this.x = nx; else if (!(stood && this.stepUp(nx, this.z))) { bumped = true; if (!this.slack(nx, this.z)) this.vx = 0; }
       const nz = this.z + this.vz * h;
-      if (this.free(this.x, this.y, nz)) this.z = nz; else { bumped = true; if (!this.slack(this.x, nz)) this.vz = 0; }
+      if (this.free(this.x, this.y, nz)) this.z = nz; else if (!(stood && this.stepUp(this.x, nz))) { bumped = true; if (!this.slack(this.x, nz)) this.vz = 0; }
       const ny = this.y + this.vy * h;
       if (this.free(this.x, ny, this.z)) this.y = ny;
       else {
-        if (this.vy < 0) { this.y = Math.min(this.y, Math.floor(ny) + 1 + EPS); this.grounded = true; if (this.flying) this.flying = false; }
+        if (this.vy < 0) { this.y = Math.min(this.y, (this.world.floorUnder(this.x - R, this.z - R, this.x + R, this.z + R, this.y, this.y - ny + EPS) ?? this.y - EPS) + EPS); this.grounded = true; if (this.flying) this.flying = false; }
         this.vy = 0;
       }
     }
+    // En descendant un escalier, les pieds restent sur les marches.
+    if (stood && !this.grounded && !wet && !climb && this.vy <= 0) {
+      const f = this.world.floorUnder(this.x - R, this.z - R, this.x + R, this.z + R, this.y, STEP);
+      if (f !== null) { this.settle(f); this.vy = 0; this.grounded = true; }
+    }
+    // Sur une échelle, avancer contre le mur fait monter.
+    if (climb && bumped && (i.x || i.z)) { this.vy = 3.4; return; }
     // Contre une marche d'un bloc : petit saut automatique (tactile), ou sortie de l'eau en nageant.
     if (bumped && !this.flying && (i.x || i.z)) {
       const ax = this.x + (tx / speed) * 0.35, az = this.z + (tz / speed) * 0.35;
-      if (this.free(ax, Math.floor(this.y) + 1.01, az) && this.free(this.x, this.y + 1, this.z)) {
+      if (this.free(ax, this.y + 1.01, az) && this.free(this.x, this.y + 1, this.z)) {
         if (this.grounded && this.autoJump) this.vy = 8.6;
         else if (wet && i.up) this.vy = 8;
       }

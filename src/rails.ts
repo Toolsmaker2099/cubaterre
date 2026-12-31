@@ -1,4 +1,4 @@
-import { AIR, IS_RAIL, IS_SOLID, RAIL } from './blocks';
+import { AIR, IS_FLOOR, IS_RAIL, RAIL } from './blocks';
 import type { World } from './world';
 
 /** Directions : 0 = +x, 1 = -x, 2 = +z, 3 = -z. L'opposée de d est d ^ 1. */
@@ -61,7 +61,7 @@ function join(w: World, x: number, y: number, z: number, end: End): Join | null 
 
 /** Pose un rail : il choisit sa forme selon ses voisins, puis les voisins s'y raccordent. */
 export function placeRail(w: World, x: number, y: number, z: number, yaw: number): boolean {
-  if (!IS_SOLID[w.get(x, y - 1, z)]) return false;
+  if (!IS_FLOOR[w.get(x, y - 1, z)]) return false;
   const axis = Math.abs(Math.sin(yaw)) > Math.abs(Math.cos(yaw)) ? 1 : 0;
   let top = -1, shape = 0, joins: Join[] = [];
   SHAPES.forEach((ends, s) => {
@@ -81,6 +81,6 @@ export function placeRail(w: World, x: number, y: number, z: number, yaw: number
 /** Un rail dont le sol disparaît s'enlève. */
 export function watchRails(w: World): void {
   w.onEdit((edit, _before, origin) => {
-    if (origin === 'local' && !IS_SOLID[edit.id] && IS_RAIL[w.get(edit.x, edit.y + 1, edit.z)]) w.apply({ x: edit.x, y: edit.y + 1, z: edit.z, id: AIR });
+    if (origin === 'local' && !IS_FLOOR[edit.id] && IS_RAIL[w.get(edit.x, edit.y + 1, edit.z)]) w.apply({ x: edit.x, y: edit.y + 1, z: edit.z, id: AIR });
   });
 }

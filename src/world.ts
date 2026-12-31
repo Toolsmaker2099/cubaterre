@@ -1,4 +1,6 @@
-import { AIR, BEDROCK, BLOCKS, CASTS_SHADE, IS_ITEM, IS_RAIL, IS_SOLID, LANTERN, RAIL, WATER } from './blocks';
+import { AIR, BEDROCK, BLOCKS, CASTS_SHADE, GLOWS, IS_ITEM, IS_RAIL, IS_SHAPED, IS_SOLID, RAIL, WATER } from './blocks';
+import { DX, DZ } from './rails';
+import { aimParts, solidParts, type Part } from './shapes';
 import { CS, H, idx, Terrain, type Kind } from './terrain';
 
 /** Une modification de bloc. C'est l'unité qui sera échangée sur le réseau quand le multijoueur arrivera. */
@@ -7,10 +9,10 @@ export type EditOrigin = 'local' | 'remote';
 export type EditListener = (edit: BlockEdit, before: number, origin: EditOrigin) => void;
 
 export interface Chunk {
-  cx: number; cz: number; data: Uint8Array;
+  cx: number; cz: number; data: Uint16Array;
   /** Pour chaque colonne : hauteur au-dessus de laquelle le ciel est visible. */
   top: Uint8Array;
-  /** Positions des lanternes, en coordonnées du monde. */
+  /** Positions des blocs qui éclairent, en coordonnées du monde. */
   lamps: [number, number, number][];
 }
 export const chunkKey = (cx: number, cz: number) => (cx + 32768) * 65536 + (cz + 32768);
@@ -44,7 +46,7 @@ export class World {
     if (!m) this.edits.set(key, (m = new Map()));
     m.set(i, id);
     const c = this.chunks.get(key);
-    if (c) { c.data[i] = id; this.column(c, i % (CS * CS)); if (id === LANTERN || before === LANTERN) this.lamps(c); }
+    if (c) { c.data[i] = id; this.column(c, i % (CS * CS)); if (GLOWS[id] || GLOWS[before]) this.lamps(c); }
     for (const fn of this.listeners) fn(edit, before, origin);
     return true;
   }
@@ -63,12 +65,37 @@ export class World {
     return !c || IS_SOLID[c.data[idx(mod(x), y, mod(z))]] === 1;
   }
 
+  /** Voisin d'une case : 0 à 3 comme les rails, 4 au-dessus, 5 en dessous. */
+  near(x: number, y: number, z: number): (d: number) => number {
+    return d => (d < 4 ? this.get(x + DX[d], y, z + DZ[d]) : this.get(x, d === 4 ? y + 1 : y - 1, z));
+  }
+  /** Passe en revue les boîtes solides qui touchent ce volume (bornes en coordonnées du monde) ; `fn` renvoie vrai pour arrêter. */
+  private collide(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, fn: (bottom: number, top: number) => boolean): boolean {
+    // Une barrière dépasse de sa case : on regarde aussi la rangée du dessous.
+    for (let y = Math.floor(y0) - 1; y <= Math.floor(y1); y++) for (let z = Math.floor(z0); z <= Math.floor(z1); z++) for (let x = Math.floor(x0); x <= Math.floor(x1); x++) {
+      if (!this.solid(x, y, z)) continue;
+      const id = this.get(x, y, z);
+      if (!IS_SHAPED[id]) { if (y + 1 >= y0 && fn(y, y + 1)) return true; continue; }
+      for (const { b } of solidParts(id, this.near(x, y, z)))
+        if (x + b[0] / 16 <= x1 && x + b[3] / 16 >= x0 && z + b[2] / 16 <= z1 && z + b[5] / 16 >= z0 && y + b[1] / 16 <= y1 && y + b[4] / 16 >= y0 && fn(y + b[1] / 16, y + b[4] / 16)) return true;
+    }
+    return false;
+  }
+  /** Ce volume touche-t-il quelque chose de solide ? */
+  blocked(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean { return this.collide(x0, y0, z0, x1, y1, z1, () => true); }
+  /** Hauteur du sol le plus haut sous `y`, au plus `depth` plus bas, ou null. */
+  floorUnder(x0: number, z0: number, x1: number, z1: number, y: number, depth: number): number | null {
+    let best: number | null = null;
+    this.collide(x0, y - depth, z0, x1, y, z1, (_, top) => { if (top <= y && (best === null || top > best)) best = top; return false; });
+    return best;
+  }
+
   ensure(cx: number, cz: number): Chunk {
     const key = chunkKey(cx, cz);
     let c = this.chunks.get(key);
     if (!c) {
       const data = this.terrain.generate(cx, cz);
-      this.edits.get(key)?.forEach((id, i) => { data[i] = id; });
+      this.edits.get(key)?.forEach((id, i) => { data[i] = BLOCKS[id] ? id : AIR; /* bloc d'une version plus récente du jeu : gardé dans la sauvegarde */ });
       c = { cx, cz, data, top: new Uint8Array(CS * CS), lamps: [] };
       for (let i = 0; i < CS * CS; i++) this.column(c, i);
       this.lamps(c);
@@ -85,9 +112,9 @@ export class World {
   }
   private lamps(c: Chunk): void {
     c.lamps = [];
-    // Les lanternes ne viennent que des joueurs : inutile de parcourir tout le morceau.
+    // Les lumières ne viennent que des joueurs : inutile de parcourir tout le morceau.
     this.edits.get(chunkKey(c.cx, c.cz))?.forEach((id, i) => {
-      if (id === LANTERN) c.lamps.push([c.cx * CS + (i % CS) + 0.5, Math.floor(i / (CS * CS)) + 0.5, c.cz * CS + (Math.floor(i / CS) % CS) + 0.5]);
+      if (GLOWS[id]) c.lamps.push([c.cx * CS + (i % CS) + 0.5, Math.floor(i / (CS * CS)) + 0.5, c.cz * CS + (Math.floor(i / CS) % CS) + 0.5]);
     });
   }
 
@@ -99,8 +126,8 @@ export class World {
     return Math.min(over(t0), over(t1)) < 0.14;
   }
 
-  /** Premier bloc touché par un rayon (parcours de grille). n = face touchée. `water` vise aussi les sources d'eau. */
-  raycast(o: Vec, d: Vec, max: number, water = false): { x: number; y: number; z: number; id: number; nx: number; ny: number; nz: number; t: number } | null {
+  /** Premier bloc touché par un rayon (parcours de grille). n = face touchée. `water` vise aussi les sources d'eau. h = hauteur du point touché dans la case. */
+  raycast(o: Vec, d: Vec, max: number, water = false): { x: number; y: number; z: number; id: number; nx: number; ny: number; nz: number; t: number; h: number } | null {
     let x = Math.floor(o.x), y = Math.floor(o.y), z = Math.floor(o.z), nx = 0, ny = 0, nz = 0, t = 0;
     const sx = Math.sign(d.x), sy = Math.sign(d.y), sz = Math.sign(d.z);
     const dx = Math.abs(1 / d.x), dy = Math.abs(1 / d.y), dz = Math.abs(1 / d.z);
@@ -109,9 +136,12 @@ export class World {
     let tz = sz ? (sz > 0 ? z + 1 - o.z : o.z - z) * dz : Infinity;
     while (t <= max) {
       const id = this.get(x, y, z);
-      if (IS_SOLID[id] || (water && id === WATER)) return { x, y, z, id, nx, ny, nz, t };
+      if (IS_SHAPED[id]) {
+        const hit = hitParts(aimParts(id, this.near(x, y, z)), o, d, x, y, z);
+        if (hit && hit.t <= max) return { x, y, z, id, ...hit, h: o.y + d.y * hit.t - y };
+      } else if (IS_SOLID[id] || (water && id === WATER)) return { x, y, z, id, nx, ny, nz, t, h: o.y + d.y * t - y };
       // Un rail est tout plat : le rayon doit passer près de sa surface.
-      if (IS_RAIL[id] && this.nearRail(o, d, id - RAIL, x, y, z, t, Math.min(tx, ty, tz))) return { x, y, z, id, nx, ny, nz, t };
+      if (IS_RAIL[id] && this.nearRail(o, d, id - RAIL, x, y, z, t, Math.min(tx, ty, tz))) return { x, y, z, id, nx, ny, nz, t, h: 0 };
       nx = ny = nz = 0;
       if (tx <= ty && tx <= tz) { t = tx; tx += dx; x += sx; nx = -sx; }
       else if (ty <= tz) { t = ty; ty += dy; y += sy; ny = -sy; }
@@ -119,5 +149,24 @@ export class World {
     }
     return null;
   }
+}
+/** Première boîte traversée par le rayon. Une boîte qui contient l'œil est ignorée. */
+function hitParts(parts: readonly Part[], o: Vec, d: Vec, x: number, y: number, z: number): { t: number; nx: number; ny: number; nz: number } | null {
+  let best: { t: number; nx: number; ny: number; nz: number } | null = null;
+  const from = [o.x - x, o.y - y, o.z - z], dir = [d.x, d.y, d.z];
+  for (const { b } of parts) {
+    let t0 = -Infinity, t1 = Infinity, axis = 0;
+    for (let a = 0; a < 3; a++) {
+      const lo = b[a] / 16, hi = b[a + 3] / 16;
+      if (!dir[a]) { if (from[a] < lo || from[a] > hi) t1 = -Infinity; continue; }
+      const p = (lo - from[a]) / dir[a], q = (hi - from[a]) / dir[a];
+      if (Math.min(p, q) > t0) { t0 = Math.min(p, q); axis = a; }
+      t1 = Math.min(t1, Math.max(p, q));
+    }
+    if (t0 < 0 || t0 > t1 || (best && best.t <= t0)) continue;
+    const n = [0, 0, 0]; n[axis] = -Math.sign(dir[axis]);
+    best = { t: t0, nx: n[0], ny: n[1], nz: n[2] };
+  }
+  return best;
 }
 export interface Vec { x: number; y: number; z: number }

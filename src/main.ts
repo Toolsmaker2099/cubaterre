@@ -1,13 +1,14 @@
 import './fonts.css';
 import './style.css';
 import * as THREE from 'three';
-import { AIR, BEDROCK, BLOCKS, IS_RAIL, IS_SOLID, RAIL, TNT, TRAIN, WAGON, WATER } from './blocks';
+import { AIR, BEDROCK, BLOCKS, DOOR, GATE, IS_FREE, IS_RAIL, itemOf, LADDER, RAIL, TNT, TRAIN, TRAPDOOR, WAGON, WATER } from './blocks';
 import { Fluid } from './fluid';
 import { Hotbar } from './hotbar';
 import { Input } from './input';
 import { EYE, Player } from './player';
 import { keepStorage, setupPwa } from './pwa';
 import { placeRail, watchRails } from './rails';
+import { canOpen, isOpen, plan, solidParts, toggle, watchShapes, type Placed } from './shapes';
 import { boom, chuff, sound, thud, unlockSound, whistle } from './sound';
 import { CharacterScreen } from './character';
 import { Cloud } from './cloud';
@@ -96,7 +97,7 @@ async function boot(): Promise<void> {
   let ride: Car | null = null, rideYaw = 0, turnLeft = 0, puffAt = 0;
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const enter = (w: World) => {
-    world = w; player.world = w; view.setWorld(w); watch(w); fluid = new Fluid(w); watchRails(w); ride = null;
+    world = w; player.world = w; view.setWorld(w); watch(w); fluid = new Fluid(w); watchRails(w); watchShapes(w); ride = null;
     trains = new Trains(w, {
       lost: (at, kind) => { view.burst(at.x - 0.5, at.y, at.z - 0.5, BLOCKS[kind].color); thud('break'); },
       coupled: () => thud('place'), bump: v => { if (v > 4) thud('break'); },
@@ -131,7 +132,7 @@ async function boot(): Promise<void> {
   const aim = (at: { x: number; y: number } | null, water = false): Aim => {
     const r = canvas.getBoundingClientRect();
     ray.setFromCamera(at ? new THREE.Vector2(((at.x - r.left) / r.width) * 2 - 1, 1 - ((at.y - r.top) / r.height) * 2) : new THREE.Vector2(), view.camera);
-    const { origin, direction } = ray.ray, eye = new THREE.Vector3(player.x, player.y + EYE, player.z);
+    const { origin, direction } = ray.ray, eye = new THREE.Vector3(player.x, player.y - player.sink + EYE, player.z);
     let from = eye, dir = direction, reach = REACH;
     // De face, le centre de l'écran montre le personnage : on vise alors ce que lui regarde.
     if (prefs.eyes === 'face' && !at) dir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(player.pitch, player.yaw, 0, 'YXZ'));
@@ -177,6 +178,18 @@ async function boot(): Promise<void> {
       chuff(Math.hypot(p.x - player.x, p.y - player.y, p.z - player.z), Math.abs(trains.speed(c)));
     }
   };
+  /** Le joueur tel qu'on le montre : la hauteur est adoucie sur les marches. */
+  const shown = () => ({ x: player.x, y: player.y - player.sink, z: player.z, yaw: player.yaw, pitch: player.pitch, vx: player.vx, vy: player.vy, vz: player.vz, grounded: player.grounded, flying: player.flying });
+  /** Écrit plusieurs blocs d'un coup (porte, double porte). */
+  const applyAll = (list: Placed[]) => { let any = false; for (const b of list) any = world.apply(b) || any; return any; };
+  const touches = (b: Placed) => player.overlaps(b.x, b.y, b.z, solidParts(b.id, world.near(b.x, b.y, b.z)));
+  /** Ouvre ou ferme. Si le battant arrive sur le joueur, il se décale ; sans place pour lui, rien ne bouge. */
+  const useDoor = (x: number, y: number, z: number) => {
+    const next = toggle(world, x, y, z, player.yaw), before = next.map(b => ({ ...b, id: world.get(b.x, b.y, b.z) }));
+    applyAll(next);
+    if (next.some(touches) && !player.makeRoom()) { applyAll(before); toast('Il n\'y a pas la place : recule un peu.'); return; }
+    thud('place');
+  };
   /** Zoom visé : gardé d'une partie à l'autre en vue extérieure, remis à 1 dans les yeux. `zoom` le rejoint en douceur. */
   let scope = 1, zoom = prefs.zoom, zoomTimer = 0;
   const zoomGoal = () => (prefs.eyes === 'yeux' ? scope : prefs.zoom);
@@ -185,7 +198,7 @@ async function boot(): Promise<void> {
     prefs.zoom = Math.max(0.3, Math.min(2.2, prefs.zoom * k));
     clearTimeout(zoomTimer); zoomTimer = setTimeout(() => savePrefs(prefs), 400);
   };
-  const placeCamera = () => view.follow(player, EYE, prefs.eyes, zoom);
+  const placeCamera = () => view.follow(shown(), EYE, prefs.eyes, zoom);
   const setEyes = (e: Eyes) => { prefs.eyes = e; document.body.classList.toggle('front', e === 'face'); };
   setEyes(prefs.eyes);
   // Après être monté ou avoir posé une voiture, garder le bouton enfoncé ne doit plus rien poser.
@@ -215,8 +228,10 @@ async function boot(): Promise<void> {
         return;
       }
       if (!hit) return;
-      if (kind === 'light' || (kind === 'place' && hit.id === TNT && held !== TNT)) { if (hit.id === TNT) { tnt.light(hit.x, hit.y, hit.z); thud('place'); } return; }
-      if (kind === 'pick') { hotbar.take(IS_RAIL[hit.id] ? RAIL : hit.id); return; }
+      if (hit.id === TNT && (kind === 'light' || (kind === 'place' && held !== TNT))) { tnt.light(hit.x, hit.y, hit.z); thud('place'); return; }
+      if ((kind === 'light' || kind === 'place') && canOpen(hit.id)) { spent = true; useDoor(hit.x, hit.y, hit.z); return; }
+      if (kind === 'light') return;
+      if (kind === 'pick') { hotbar.take(IS_RAIL[hit.id] ? RAIL : itemOf(hit.id)); return; }
       if (kind === 'break') {
         if (hit.id === BEDROCK) { toast('Le socle ne se casse pas.'); return; }
         if (world.apply({ x: hit.x, y: hit.y, z: hit.z, id: AIR })) { view.burst(hit.x, hit.y, hit.z, BLOCKS[hit.id].color); thud('break'); }
@@ -234,12 +249,17 @@ async function boot(): Promise<void> {
       }
       if (IS_RAIL[world.get(x, y, z)]) return;
       if (held === RAIL) {
-        if (IS_SOLID[world.get(x, y, z)]) return;
+        if (!IS_FREE[world.get(x, y, z)]) return;
         if (placeRail(world, x, y, z, player.yaw)) thud('place'); else toast('Un rail se pose sur un bloc solide.');
         return;
       }
-      if (IS_SOLID[world.get(x, y, z)] || (held !== WATER && player.overlaps(x, y, z))) return;
-      if (world.apply({ x, y, z, id: held })) thud('place');
+      if (held === WATER) { if (IS_FREE[world.get(x, y, z)] && world.apply({ x, y, z, id: held })) thud('place'); return; }
+      const list = plan(world, held, hit, player.yaw, (a, b, c) => b < H && IS_FREE[world.get(a, b, c)] === 1);
+      if (typeof list === 'string') { toast(list); return; }
+      if (list.some(touches) || !applyAll(list)) return;
+      thud('place');
+      // Garder le doigt appuyé ne doit pas ouvrir la porte qu'on vient de poser.
+      if (canOpen(held)) spent = true;
     },
     toggleFly() { leave(); player.flying = !player.flying; if (player.flying) player.vy = 3; },
     changeView() {
@@ -267,6 +287,9 @@ async function boot(): Promise<void> {
     [TRAIN]: () => (input.touch ? 'Pose la locomotive sur un rail, puis touche-la avec un bloc en main pour monter, ou vise-la et touche Monter à bord.' : 'Pose la locomotive sur un rail, vise-la, puis appuie sur E pour monter.'),
     [WAGON]: () => 'Pose le wagon sur un rail, ou vise un train pour l\'accrocher au bout.',
   };
+  const open = () => (input.touch ? 'Touche-la pour l\'ouvrir ou la fermer.' : 'Clic droit ou E pour ouvrir et fermer.');
+  Object.assign(tips, { [DOOR]: open, [TRAPDOOR]: open, [GATE]: () => open().replace('Touche-la', 'Touche-le').replace('l\'ouvrir ou la fermer', 'l\'ouvrir ou le fermer'),
+    [LADDER]: () => 'Pose l\'échelle contre un mur, puis avance vers le mur pour grimper.' });
   /** Explique une seule fois par partie les blocs qui ont un usage particulier. */
   const explain = (id: number) => {
     if (!playing || hotbar.open || told.has(id) || !(id in tips)) return;
@@ -396,13 +419,13 @@ async function boot(): Promise<void> {
       if (!hasGame) { view.camera.position.set(player.x, player.y + EYE + 9, player.z); view.camera.rotation.set(-0.2, player.yaw + drift * 0.03, 0); }
     }
     view.highlight(target.block, target.car && trains.pose(target.car)); view.trains.sync(trains); view.showCharges(tnt.charges);
-    const use = ride ? 'Descendre' : target.car ? 'Monter à bord' : target.block?.id === TNT ? 'Allumer' : '';
+    const use = ride ? 'Descendre' : target.car ? 'Monter à bord' : target.block?.id === TNT ? 'Allumer' : target.block && canOpen(target.block.id) ? (isOpen(target.block.id) ? 'Fermer' : 'Ouvrir') : '';
     if (use !== useShown) {
-      useShown = use; $('b-fire').textContent = use; $('hint').textContent = use === 'Allumer' ? 'E : allumer la mèche' : 'E : monter à bord';
+      useShown = use; $('b-fire').textContent = use; $('hint').textContent = use === 'Allumer' ? 'E : allumer la mèche' : use === 'Ouvrir' ? 'E : ouvrir' : use === 'Fermer' ? 'E : fermer' : 'E : monter à bord';
       document.body.classList.toggle('can-use', !!use); document.body.classList.toggle('riding', use === 'Descendre');
     }
     document.body.classList.toggle('flying', player.flying);
-    view.animate(playing ? dt : 0, player, !!ride);
+    view.animate(playing ? dt : 0, shown(), !!ride);
     const eye = view.camera.position;
     view.render(dt, playing && player.submerged(eye.y, eye.x, eye.z));
   };
