@@ -452,6 +452,7 @@ export class WorldView {
   /** Morceaux déjà dessinés pour le jeu : la carte les reprend tels quels. */
   drawn(key: number): boolean { return this.views.has(key); }
   showOnly(keys: Set<number>): void { this.views.forEach((v, k) => v.meshes.forEach(m => { m.visible = keys.has(k); })); }
+  shownMeshes(): THREE.Mesh[] { return [...this.views.values()].flatMap(v => v.meshes.filter(m => m.visible)); }
   renderMap(camera: THREE.Camera): void {
     const s = this.shared;
     s.uPlain.value = 0; s.uFog.value.copy(TIMES.jour.horizon); s.uFogRange.value.set(1e6, 2e6);

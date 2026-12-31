@@ -396,7 +396,15 @@ async function boot(): Promise<void> {
     dragMode: () => toast('Glisse la souris pour regarder. Clique sur un bloc pour casser, clic droit pour poser.'),
   });
   /** La carte met le monde en pause : rien ne bouge derrière elle. */
-  const map = new WorldMap(view, player, open => { if (open) input.stop(); else if (playing) input.start(); });
+  const map = new WorldMap(view, player, open => { if (open) input.stop(); else if (playing) input.start(); }, (x, y, z) => {
+    ride = null; next = null; scoutX = scoutZ = 0;
+    const over = player.teleport(x, y, z);
+    // On prépare le plus proche avant de montrer l'arrivée ; la suite se charge vite, sans figer l'image.
+    const t = performance.now();
+    while (view.progress(player.x, player.z, 1) < 1 && performance.now() - t < 400) view.stream(player.x, player.z, 40);
+    arriving = true;
+    if (over) toast('Te voilà au-dessus de l\'eau, en vol.');
+  });
   player.autoJump = input.touch;
   document.body.classList.toggle('touch', input.touch);
 
@@ -516,7 +524,7 @@ async function boot(): Promise<void> {
   // ---- Boucle de jeu ----
   const resize = () => view.resize(innerWidth, innerHeight, auto.ratio);
   addEventListener('resize', resize); resize();
-  let last = performance.now(), slow = { t: 0, n: 0 }, drift = 0, scoutX = 0, scoutZ = 0;
+  let last = performance.now(), slow = { t: 0, n: 0 }, drift = 0, scoutX = 0, scoutZ = 0, arriving = false;
   let useShown = '';
   const useOf = (id: number) => (canOpen(id) ? (isOpen(id) ? 'Fermer' : 'Ouvrir') : isBed(id) ? 'Dormir' : isSign(id) ? 'Écrire' : isSwitch(id) ? 'Aiguiller' : TOGGLE[id] ? (isLit(id) ? 'Éteindre' : 'Allumer') : '');
   const undoButton = $('b-undo'), redoButton = $('b-redo');
@@ -530,7 +538,8 @@ async function boot(): Promise<void> {
     // Au-delà de l'allure normale, on charge d'abord le terrain vers lequel le train fonce.
     const rush = ride && playing ? Math.max(0, Math.min(1, (Math.abs(trains.speed(ride)) - 13) / 7)) * 28 : 0, way = rush && ride ? trains.heading(ride) : { x: 0, z: 0 }, ease = 1 - Math.exp(-dt * 2);
     scoutX += (way.x * rush - scoutX) * ease; scoutZ += (way.z * rush - scoutZ) * ease;
-    view.stream(player.x + scoutX, player.z + scoutZ, ready ? (input.touch ? 5 : 7) : 24, tnt.busy);
+    view.stream(player.x + scoutX, player.z + scoutZ, ready && !arriving ? (input.touch ? 5 : 7) : 24, tnt.busy);
+    if (arriving && view.progress(player.x, player.z) >= 1) arriving = false;
     if (!ready) {
       const p = view.progress(player.x, player.z);
       $('status').textContent = `Création du monde ${Math.round(p * 100)} %`;
