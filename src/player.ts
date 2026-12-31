@@ -94,12 +94,12 @@ export class Player {
       }
     }
   }
-  /** Souffle d'une explosion (pas de dégâts en mode créatif). */
-  blast(x: number, y: number, z: number): void {
+  /** Souffle d'une explosion (pas de dégâts en mode créatif), ressenti jusqu'à `reach` blocs. */
+  blast(x: number, y: number, z: number, reach = 9): void {
     const dx = this.x - x, dy = this.y + 0.9 - y, dz = this.z - z, d = Math.hypot(dx, dy, dz);
-    if (d > 9) return;
-    const k = (13 * (1 - d / 9)) / Math.max(0.5, d);
-    this.vx += dx * k; this.vz += dz * k; this.vy += this.flying ? dy * k : Math.max(3, dy * k + 4) * (1 - d / 9);
+    if (d > reach) return;
+    const k = (13 * Math.sqrt(reach / 9) * (1 - d / reach)) / Math.max(0.5, d);
+    this.vx += dx * k; this.vz += dz * k; this.vy += this.flying ? dy * k : Math.max(3, dy * k + 4) * (1 - d / reach);
   }
   /** Garde l'élan pendant un saut contre une marche. */
   private slack(x: number, z: number): boolean { return this.vy > 0 && this.free(x, this.y + 1, z); }
