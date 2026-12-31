@@ -73,6 +73,7 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 ## Construire plus facilement
 - `src/pattern.ts` : formes, rotation, miroir, copie, sans jamais toucher au monde. `src/builder.ts` : outil en cours, points touchés, réglages ; `cells()` donne les cases de l'aperçu, `commit()` les écrit petit à petit, en un seul coup à annuler.
 - `src/buildpanel.ts` : panneau « Construire » et barre de l'outil. `src/ghost.ts` : aperçu transparent. `src/models.ts` : modèles tout prêts, dessinés pour un joueur qui regarde vers +z.
+- « Combler » (`hollow`) remet le terrain d'origine (graine) dans les cases vidées qui se touchent, 60 000 par coup au plus. Il ne remplace aucun bloc présent et laisse le passage au-dessus des rails.
 - Tout nouveau bloc orienté doit être ajouté à `FACED` (ou à `turnId`), sinon il ne suit pas une copie tournée ou le miroir.
 - Limites : 24 000 cases par coup (`MOST`), 96 blocs entre deux points (`LONG`). Rien de nouveau pour le serveur : à plusieurs, chaque case suit les autorisations habituelles.
 - « Mes modèles » : clé `modeles` de la base locale, commune à tous les mondes. Pas encore dans la sauvegarde en ligne.
