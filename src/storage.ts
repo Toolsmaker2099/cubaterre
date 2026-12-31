@@ -1,3 +1,4 @@
+import type { Kind } from './terrain';
 import type { SavedCar } from './trains';
 import { chunkKey } from './world';
 
@@ -6,6 +7,8 @@ export interface SavedPlayer { x: number; y: number; z: number; yaw: number; pit
 export interface WorldRow {
   id: string; name: string; seed: number; player: SavedPlayer | null; trains: SavedCar[][];
   created: number; updated: number;
+  /** Type de monde. Absent des mondes créés avant ce choix : « varie ». */
+  kind?: Kind;
   /** Dernière version en ligne connue de cet appareil (vide = jamais envoyé). */
   version: string;
   /** Empreinte des constructions à la dernière version commune avec la copie en ligne. */
@@ -103,7 +106,7 @@ export class Store {
     return !!row;
   }
   /** `create` : première écriture de ce monde. `edited` : autre chose que la position du joueur a changé. */
-  async save(w: { id: string; name: string; seed: number }, create: boolean, edited: boolean, player: SavedPlayer, trains: SavedCar[][], chunks: { cx: number; cz: number; edits: Map<number, number> }[]): Promise<void> {
+  async save(w: { id: string; name: string; seed: number; kind: Kind }, create: boolean, edited: boolean, player: SavedPlayer, trains: SavedCar[][], chunks: { cx: number; cz: number; edits: Map<number, number> }[]): Promise<void> {
     if (!this.db) return;
     const now = Date.now(), rows = chunks.map((c): ChunkRow => ({ key: `${w.id}/${c.cx},${c.cz}`, blocks: [...c.edits].flat() }));
     const ok = await this.edit(w.id, (row, t) => {

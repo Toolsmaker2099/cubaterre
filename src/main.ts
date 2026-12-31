@@ -10,7 +10,7 @@ import { placeRail, watchRails } from './rails';
 import { boom, chuff, sound, thud, unlockSound, whistle } from './sound';
 import { Cloud } from './cloud';
 import { loadPrefs, local, savePrefs, Store, toEdits, type SavedPlayer } from './storage';
-import { CS, H, SEA } from './terrain';
+import { CS, H, type Kind } from './terrain';
 import { blockIcon } from './textures';
 import { Explosives } from './tnt';
 import { isCar, Trains, wrapAngle, type Car } from './trains';
@@ -36,8 +36,8 @@ async function boot(): Promise<void> {
   };
   const saved = await newest().catch(e => { console.warn(e); return null; });
   /** Monde ouvert. `stored` : il existe déjà sur l'appareil ; un monde jamais joué n'est pas enregistré. */
-  let current = { id: saved?.row.id ?? crypto.randomUUID(), name: saved?.row.name ?? 'Mon monde', seed: saved?.row.seed ?? FIRST_SEED, stored: !!saved };
-  let world = new World(current.seed, saved ? toEdits(saved.chunks) : undefined);
+  let current = { id: saved?.row.id ?? crypto.randomUUID(), name: saved?.row.name ?? 'Mon monde', seed: saved?.row.seed ?? FIRST_SEED, kind: saved?.row.kind ?? 'varie' as Kind, stored: !!saved };
+  let world = new World(current.seed, saved ? toEdits(saved.chunks) : undefined, current.kind);
   let hasGame = !!saved?.row.player;
   const player = new Player(world);
   let slot = saved?.row.player?.slot ?? 0, playing = false, ready = false, waiting = '', target: { block: ReturnType<World['raycast']>; car: Car | null } = { block: null, car: null };
@@ -80,7 +80,7 @@ async function boot(): Promise<void> {
     const t = world.terrain;
     for (let i = 0; i < 4000; i++) {
       const r = 3 * Math.sqrt(i), a = i * 2.4, x = Math.round(r * Math.cos(a)), z = Math.round(r * Math.sin(a)), h = t.height(x, z);
-      if (h > SEA + 2 && h < 48 && Math.abs(t.climate(x, z)) < 0.2) {
+      if (t.start(x, z)) {
         const c = world.ensure(x >> 4, z >> 4);
         const top = c.top[(x & 15) + (z & 15) * CS];
         if (top === h + 1) { Object.assign(player, { x: x + 0.5, y: top + 0.01, z: z + 0.5, vx: 0, vy: 0, vz: 0, yaw: 0.6, pitch: -0.08, flying: false }); return; }
@@ -111,11 +111,11 @@ async function boot(): Promise<void> {
   };
   settle(saved);
   /** Change de monde. L'ancien doit déjà être enregistré. Sans `o`, crée un monde neuf. */
-  const show = (o: Opened | null, name = 'Mon monde', seed = Math.floor(Math.random() * 1e9)) => {
+  const show = (o: Opened | null, name = 'Mon monde', seed = Math.floor(Math.random() * 1e9), kind: Kind = 'varie') => {
     ready = false; dirty.clear(); trainsEdited = false; clearTimeout(timer); timer = 0;
-    current = o ? { id: o.row.id, name: o.row.name, seed: o.row.seed, stored: true } : { id: crypto.randomUUID(), name, seed, stored: false };
+    current = o ? { id: o.row.id, name: o.row.name, seed: o.row.seed, kind: o.row.kind ?? 'varie', stored: true } : { id: crypto.randomUUID(), name, seed, kind, stored: false };
     hasGame = !!o?.row.player;
-    world = new World(current.seed, o ? toEdits(o.chunks) : undefined);
+    world = new World(current.seed, o ? toEdits(o.chunks) : undefined, current.kind);
     if (o) local.set('monde', current.id);
     settle(o); select(o?.row.player?.slot ?? 0); refreshMenu(); void worlds.refresh();
   };
@@ -330,7 +330,7 @@ async function boot(): Promise<void> {
   const worlds: WorldsMenu = new WorldsMenu(store, cloud, {
     current: () => current.id,
     open: async id => { if (id === current.id) return; await save(); const o = await store.load(id); if (o) show(o); },
-    create: async name => { await save(); show(null, name); hasGame = true; await save(); refreshMenu(); },
+    create: async (name, kind, seed) => { await save(); show(null, name, seed, kind); hasGame = true; await save(); refreshMenu(); },
     rename: async (id, name) => { if (id === current.id) { current.name = name; if (!current.stored) return; } await store.rename(id, name); cloud.push(); },
     remove: async id => { if (id === current.id) await save(); await store.remove(id); cloud.push(); if (id === current.id) await openLatest(); },
   });
