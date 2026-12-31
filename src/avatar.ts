@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 
-type Box = [x: number, y: number, z: number, w: number, h: number, d: number, color: number];
+export type Box = [x: number, y: number, z: number, w: number, h: number, d: number, color: number];
 const SHADE = [0.8, 0.76, 1, 0.55, 0.7, 0.9]; // +x -x +y -y +z -z
 
 /** Assemble des boîtes colorées en une seule géométrie, avec la même lumière par face que les blocs. */
-function boxes(list: Box[]): THREE.BufferGeometry {
+export function boxes(list: Box[]): THREE.BufferGeometry {
   const pos: number[] = [], col: number[] = [], ind: number[] = [], c = new THREE.Color();
   for (const [x, y, z, w, h, d, color] of list) {
     const g = new THREE.BoxGeometry(w, h, d).translate(x, y, z), base = pos.length / 3, p = g.getAttribute('position');
@@ -32,7 +32,7 @@ export class Avatar {
   private held: THREE.Mesh;
   private phase = 0; private turn = 0; private swingT = 0; private air = 0; private fly = 0; private started = false;
 
-  constructor(blockMat: THREE.Material) {
+  constructor(private blockMat: THREE.Material) {
     const part = (parent: THREE.Object3D, x: number, y: number, z: number, list: Box[]) => {
       const m = new THREE.Mesh(boxes(list), this.mat); m.position.set(x, y, z); parent.add(m); return m;
     };
@@ -59,7 +59,8 @@ export class Avatar {
     this.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.36, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x0c1a24, transparent: true, opacity: 0.35, depthWrite: false }));
     this.root.add(b);
   }
-  hold(g: THREE.BufferGeometry): void { this.held.geometry = g; }
+  /** `model` : objet coloré plutôt qu'un bloc texturé. */
+  hold(g: THREE.BufferGeometry, model = false): void { this.held.geometry = g; this.held.material = model ? this.mat : this.blockMat; }
   swing(): void { this.swingT = 1; }
 
   update(dt: number, p: Pose, light: THREE.Color, floor: number | null): void {

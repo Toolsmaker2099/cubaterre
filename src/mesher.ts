@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { AIR, BLOCKS, IS_OPAQUE, IS_WATER, LANTERN, waterHeight, type Pass } from './blocks';
+import { AIR, BLOCKS, IS_OPAQUE, IS_RAIL, IS_WATER, LANTERN, RAIL, T, waterHeight, type Pass } from './blocks';
+import { DX, DZ, isCurve, isSlope, railPoint, SHAPES } from './rails';
 import { CS, H, idx } from './terrain';
 import { chunkKey, type Chunk, type World } from './world';
 
@@ -68,17 +69,59 @@ export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeom
     // Le bord d'une source garde sa pleine hauteur : c'est ce que le shader fait onduler.
     return still ? 0.88 : Math.max(0.06, sum / n);
   };
+  /** Quatre coins dans le sens direct ; `turn` fait tourner la texture par quarts de tour. */
+  const quad = (p: [number, number, number][], layer: number, shade: number, light: number, turn = 0) => {
+    const buf = bufs.cutout, base = buf.v;
+    buf.room();
+    p.forEach(([px, py, pz], k) => {
+      let lamp = 0;
+      for (const [lx, ly, lz] of lamps) lamp = Math.max(lamp, 1 - Math.hypot(px + ox - lx, py - ly, pz + oz - lz) / LAMP_REACH);
+      buf.pos.set([px, py, pz], buf.v * 3);
+      buf.dat.set([layer | (((k + turn) & 3) << 6), shade * 255, light * 255, lamp * 255], buf.v * 4);
+      buf.v++;
+    });
+    for (const q of [0, 1, 2, 0, 2, 3]) buf.ind[buf.i++] = base + q;
+  };
+  /** Ballast et traverses en texture, puis deux files de rail en relief. */
+  const rail = (x: number, y: number, z: number, i: number, shape: number) => {
+    const [a, b] = SHAPES[shape], light = sky(i), h = (cx: number, cz: number) => {
+      const up = a.up ? a : null;
+      return y + 0.03 + (up ? (DX[up.d] ? (DX[up.d] > 0 ? cx : 1 - cx) : DZ[up.d] > 0 ? cz : 1 - cz) : 0);
+    };
+    const bed = [[0, 1], [1, 1], [1, 0], [0, 0]].map(([cx, cz]): [number, number, number] => [x + cx, h(cx, cz), z + cz]);
+    // Virage : la texture tourne autour du coin (u = 0, v = 0), c'est-à-dire -x +z.
+    const turn = isCurve(shape) ? [3, 2, 0, 1][shape - 6] : DX[a.d] ? 1 : 0;
+    quad(bed, isCurve(shape) ? T.railCurve : T.railStraight, 1, light, turn);
+    if (isSlope(shape)) quad([bed[3], bed[2], bed[1], bed[0]], T.railStraight, 0.55, light, turn);
+    const n = isCurve(shape) ? 5 : 1;
+    // Point décalé sur le côté de la voie, à la hauteur voulue.
+    const at = (t: number, off: number, up: number): [number, number, number] => {
+      const p = railPoint(a, b, t), q = railPoint(a, b, Math.min(1, t + 0.01)), r = railPoint(a, b, Math.max(0, t - 0.01));
+      // Aux deux bouts, la direction exacte évite un jour entre deux cases.
+      let dx = q[0] - r[0], dz = q[2] - r[2];
+      if (t === 0) { dx = -DX[a.d]; dz = -DZ[a.d]; } else if (t === 1) { dx = DX[b.d]; dz = DZ[b.d]; }
+      const l = Math.hypot(dx, dz);
+      return [x + p[0] - (dz / l) * off, y + p[1] + up, z + p[2] + (dx / l) * off];
+    };
+    for (const c of [-0.33, 0.33]) for (let k = 0; k < n; k++) {
+      const t0 = k / n, t1 = (k + 1) / n, l = c - 0.04, r = c + 0.04;
+      quad([at(t0, l, 0.11), at(t0, r, 0.11), at(t1, r, 0.11), at(t1, l, 0.11)], T.railMetal, 1, light);
+      quad([at(t0, r, 0.02), at(t1, r, 0.02), at(t1, r, 0.11), at(t0, r, 0.11)], T.railMetal, 0.62, light);
+      quad([at(t1, l, 0.02), at(t0, l, 0.02), at(t0, l, 0.11), at(t1, l, 0.11)], T.railMetal, 0.62, light);
+    }
+  };
   const ao = [0, 0, 0, 0];
   for (let y = 0; y <= maxY; y++) for (let z = 0; z < CS; z++) for (let x = 0; x < CS; x++) {
     const i = x + 1 + (z + 1) * P + (y + 1) * PP, id = pad[i];
     if (!id) continue;
+    if (IS_RAIL[id]) { rail(x, y, z, i, id - RAIL); continue; }
     const def = BLOCKS[id], buf = bufs[def.pass];
     const wet = IS_WATER[id] === 1, low = wet && !IS_WATER[pad[i + PP]];
     for (let f = 0; f < 6; f++) {
       if (f === 3 && y === 0) continue;
       const F = FACES[f], ni = i + F.n[0] + F.n[2] * P + F.n[1] * PP, nb = pad[ni];
       if (IS_OPAQUE[nb] || (def.pass !== 'opaque' && (nb === id || (wet && IS_WATER[nb])))) { if (!(low && f === 2)) continue; }
-      if (wet && nb !== AIR && f !== 2) continue;
+      if (wet && nb !== AIR && !IS_RAIL[nb] && f !== 2) continue;
       const du = F.u[0] + F.u[2] * P + F.u[1] * PP, dv = F.v[0] + F.v[2] * P + F.v[1] * PP;
       const layer = f === 2 ? def.top : f === 3 ? def.bottom : def.side;
       buf.room();

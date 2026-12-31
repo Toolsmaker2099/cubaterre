@@ -7,7 +7,7 @@ Jeu de construction par blocs, créatif et solo. Three.js + TypeScript, site sta
 - `npm run build:lien` produit la version de test en un seul fichier dans `dist-lien/`.
 - `src/world.ts` : `World.apply()` est le seul point qui modifie un bloc. Le multijoueur s'y branchera (`'local'` / `'remote'`).
 - `src/terrain.ts` : relief déterministe à partir d'une graine. Le modifier change les mondes déjà créés.
-- `src/storage.ts` : IndexedDB, graine + joueur + blocs modifiés seulement.
+- `src/storage.ts` : IndexedDB, plusieurs mondes ; pour chacun, graine + joueur + trains + blocs modifiés seulement. `src/worldsmenu.ts` : liste des mondes dans le menu.
 - `src/blocks.ts` : registre des blocs. Ne jamais renuméroter les identifiants.
 - `src/input.ts` : clavier, souris, tactile. `src/view.ts` et `src/mesher.ts` : affichage. `src/textures.ts` : textures dessinées par le code.
 
@@ -20,3 +20,15 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 - `src/fluid.ts` : écoulement (identifiant 13 = source, 16 à 22 = eau courante). En multijoueur, un seul poste devra le calculer.
 - `src/tnt.ts` : charges allumées et explosions, dégâts appliqués via `World.apply()`.
 - `src/avatar.ts` : personnage original et animations ; `WorldView.follow()` gère les trois vues.
+
+## Rails et trains
+- `src/rails.ts` : dix formes de rail (identifiants 23 à 32) et raccords automatiques, posés via `World.apply()`.
+- `src/trains.ts` : convois qui suivent la voie, accrochage, conduite. Les voitures ne sont pas des blocs : elles sont sauvegardées sous la clé `trains`.
+- `src/trainview.ts` : modèles de la locomotive et du wagon.
+
+## Sauvegarde en ligne
+- `src/cloud.ts` rapproche les mondes de l'appareil et leur copie dans le Worker Cloudflare « sauvegarde », partagé avec d'autres applis. Son adresse publique est dans `.env` ; vide, la fonction est masquée. Aucun secret dans ce dépôt.
+- Le joueur a un code (16 caractères, tiré au hasard). Sous ce code : le sommaire de ses mondes. Chaque monde est rangé sous un code calculé à partir du premier.
+- Dans le Worker, la ligne `cubaterre` de `APPS` autorise le site et limite un monde à 3 Mo compressés. Si l'adresse du jeu change, ajouter la nouvelle à `origins`.
+- Deux appareils ont construit chacun de leur côté : les deux versions sont gardées, l'une sous le nom « … (copie) ».
+- Le KV gratuit accepte 1 000 écritures par jour, toutes applis comprises : garder des envois espacés.

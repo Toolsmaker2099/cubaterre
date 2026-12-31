@@ -1,4 +1,4 @@
-import { AIR, BEDROCK, BLOCKS, CASTS_SHADE, IS_SOLID, LANTERN, WATER } from './blocks';
+import { AIR, BEDROCK, BLOCKS, CASTS_SHADE, IS_RAIL, IS_SOLID, LANTERN, RAIL, TRAIN, WATER } from './blocks';
 import { CS, H, idx, Terrain } from './terrain';
 
 /** Une modification de bloc. C'est l'unité qui sera échangée sur le réseau quand le multijoueur arrivera. */
@@ -36,7 +36,7 @@ export class World {
    */
   apply(edit: BlockEdit, origin: EditOrigin = 'local'): boolean {
     const { x, y, z, id } = edit;
-    if (y < 1 || y >= H || !BLOCKS[id]) return false;
+    if (y < 1 || y >= H || !BLOCKS[id] || id >= TRAIN) return false;
     const before = this.get(x, y, z);
     if (before === id || before === BEDROCK) return false;
     const key = chunkKey(x >> 4, z >> 4), i = idx(mod(x), y, mod(z));
@@ -91,8 +91,16 @@ export class World {
     });
   }
 
+  private nearRail(o: Vec, d: Vec, shape: number, x: number, y: number, z: number, t0: number, t1: number): boolean {
+    const over = (t: number) => {
+      const u = o.x + d.x * t - x, w = o.z + d.z * t - z;
+      return o.y + d.y * t - y - (shape === 2 ? u : shape === 3 ? 1 - u : shape === 4 ? w : shape === 5 ? 1 - w : 0);
+    };
+    return Math.min(over(t0), over(t1)) < 0.14;
+  }
+
   /** Premier bloc touché par un rayon (parcours de grille). n = face touchée. `water` vise aussi les sources d'eau. */
-  raycast(o: Vec, d: Vec, max: number, water = false): { x: number; y: number; z: number; id: number; nx: number; ny: number; nz: number } | null {
+  raycast(o: Vec, d: Vec, max: number, water = false): { x: number; y: number; z: number; id: number; nx: number; ny: number; nz: number; t: number } | null {
     let x = Math.floor(o.x), y = Math.floor(o.y), z = Math.floor(o.z), nx = 0, ny = 0, nz = 0, t = 0;
     const sx = Math.sign(d.x), sy = Math.sign(d.y), sz = Math.sign(d.z);
     const dx = Math.abs(1 / d.x), dy = Math.abs(1 / d.y), dz = Math.abs(1 / d.z);
@@ -101,7 +109,9 @@ export class World {
     let tz = sz ? (sz > 0 ? z + 1 - o.z : o.z - z) * dz : Infinity;
     while (t <= max) {
       const id = this.get(x, y, z);
-      if (IS_SOLID[id] || (water && id === WATER)) return { x, y, z, id, nx, ny, nz };
+      if (IS_SOLID[id] || (water && id === WATER)) return { x, y, z, id, nx, ny, nz, t };
+      // Un rail est tout plat : le rayon doit passer près de sa surface.
+      if (IS_RAIL[id] && this.nearRail(o, d, id - RAIL, x, y, z, t, Math.min(tx, ty, tz))) return { x, y, z, id, nx, ny, nz, t };
       nx = ny = nz = 0;
       if (tx <= ty && tx <= tz) { t = tx; tx += dx; x += sx; nx = -sx; }
       else if (ty <= tz) { t = ty; ty += dy; y += sy; ny = -sy; }

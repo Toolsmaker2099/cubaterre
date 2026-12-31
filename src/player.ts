@@ -17,6 +17,7 @@ export class Player {
       for (let b = Math.floor(y); b <= Math.floor(y + TALL); b++) if (this.world.solid(a, b, c)) return false;
     return true;
   }
+  fits(x: number, y: number, z: number): boolean { return this.free(x, y, z); }
   /** Le bloc (x, y, z) chevaucherait-il le joueur ? */
   overlaps(x: number, y: number, z: number): boolean {
     return x < this.x + R && x + 1 > this.x - R && z < this.z + R && z + 1 > this.z - R && y < this.y + TALL && y + 1 > this.y + EPS;
