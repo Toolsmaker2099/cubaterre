@@ -6,8 +6,10 @@ export interface SavedPlayer { x: number; y: number; z: number; yaw: number; pit
 export interface WorldRow {
   id: string; name: string; seed: number; player: SavedPlayer | null; trains: SavedCar[][];
   created: number; updated: number;
-  /** Dernière version en ligne connue de cet appareil (0 = jamais envoyé). */
-  version: number;
+  /** Dernière version en ligne connue de cet appareil (vide = jamais envoyé). */
+  version: string;
+  /** Empreinte des constructions à la dernière version commune avec la copie en ligne. */
+  synced?: string;
   /** À envoyer : 0 = rien, 1 = seulement la position, 2 = constructions, trains ou nom. */
   changed: 0 | 1 | 2;
   /** Augmente à chaque écriture, pour repérer ce qui change pendant un envoi. */
@@ -65,7 +67,7 @@ export class Store {
       old.close();
       if (seed !== undefined && (player || rows.length)) {
         const id = crypto.randomUUID(), now = Date.now();
-        row = { id, name: 'Mon monde', seed, player: player ?? null, trains: trains ?? [], created: now, updated: now, version: 0, changed: 2, stamp: 1 };
+        row = { id, name: 'Mon monde', seed, player: player ?? null, trains: trains ?? [], created: now, updated: now, version: '', changed: 2, stamp: 1 };
         chunks = rows.map(c => ({ key: id + '/' + c.key, blocks: c.blocks }));
       }
     } catch (e) { if (!none) throw e; }
@@ -108,7 +110,7 @@ export class Store {
       if (!row && !create) return false;
       if (row?.deleted) return false;
       for (const c of rows) t.objectStore(CHUNKS).put(c);
-      const base = row ?? { ...w, created: now, version: 0, changed: 0 as const, stamp: 0 };
+      const base = row ?? { ...w, created: now, version: '', changed: 0 as const, stamp: 0 };
       return { ...base, player, trains, updated: now, stamp: base.stamp + 1, changed: edited || base.changed === 2 ? 2 : 1 };
     });
     if (!ok) throw new Error('Ce monde a été supprimé dans un autre onglet');
@@ -117,7 +119,7 @@ export class Store {
     return this.edit(id, r => !!r && { ...r, name, stamp: r.stamp + 1, changed: 2 });
   }
   /** Efface les blocs et garde une fiche vide. `version` : la suppression est déjà connue en ligne. */
-  remove(id: string, version?: number): Promise<boolean> {
+  remove(id: string, version?: string): Promise<boolean> {
     return this.edit(id, (r, t) => {
       if (!r) return false;
       t.objectStore(CHUNKS).delete(range(id));
@@ -125,8 +127,8 @@ export class Store {
     });
   }
   /** Note qu'un envoi a réussi ; reste « à envoyer » si le monde a bougé pendant ce temps. */
-  sent(id: string, stamp: number, version: number): Promise<boolean> {
-    return this.edit(id, r => !!r && { ...r, version, changed: r.stamp === stamp ? 0 : r.changed });
+  sent(id: string, stamp: number, version: string, synced?: string): Promise<boolean> {
+    return this.edit(id, r => !!r && { ...r, version, synced: synced ?? r.synced, changed: r.stamp === stamp ? 0 : r.changed });
   }
   /** Remplace un monde par sa version en ligne, sauf s'il a changé ici depuis `stamp`. */
   replace(row: WorldRow, chunks: SavedChunk[], stamp: number | null): Promise<boolean> {
@@ -143,7 +145,7 @@ export class Store {
     const t = this.db.transaction([WORLDS, CHUNKS], 'readwrite'), end = done(t), ws = t.objectStore(WORLDS), cs = t.objectStore(CHUNKS);
     const [row, rows] = await Promise.all([result<WorldRow | undefined>(ws.get(id)), result<ChunkRow[]>(cs.getAll(range(id)))]);
     if (row) {
-      ws.put({ ...row, id: to, name, version: 0, changed: 2 } satisfies WorldRow); ws.delete(id);
+      ws.put({ ...row, id: to, name, version: '', synced: undefined, changed: 2 } satisfies WorldRow); ws.delete(id);
       for (const [key, blocks] of bare(id, rows)) cs.put({ key: to + '/' + key, blocks } satisfies ChunkRow);
       cs.delete(range(id));
     }
@@ -153,7 +155,7 @@ export class Store {
   async forgetVersions(): Promise<void> {
     if (!this.db) return;
     const t = this.db.transaction(WORLDS, 'readwrite'), end = done(t), ws = t.objectStore(WORLDS);
-    for (const r of await result<WorldRow[]>(ws.getAll())) if (r.deleted) ws.delete(r.id); else ws.put({ ...r, version: 0, changed: 2 });
+    for (const r of await result<WorldRow[]>(ws.getAll())) if (r.deleted) ws.delete(r.id); else ws.put({ ...r, version: '', synced: undefined, changed: 2 });
     await end;
   }
 }

@@ -315,7 +315,10 @@ async function boot(): Promise<void> {
     flush: save,
     hold: id => { if (id !== current.id) return true; if (playing) return false; ready = false; waiting = 'Mise à jour du monde'; return true; },
     release: async (id, what) => {
-      if (id === current.id) { waiting = ''; if (what === 'replaced') { const o = await store.load(id); if (o) show(o); } else if (what === 'removed') await openLatest(); }
+      if (id !== current.id) return;
+      // `waiting` garde le bouton Jouer bloqué jusqu'à ce que le bon monde soit affiché.
+      try { if (what === 'replaced') { const o = await store.load(id); if (o) show(o); } else if (what === 'removed') await openLatest(); }
+      finally { waiting = ''; }
     },
     forked: (id, to, name) => {
       if (id !== current.id) return;
@@ -336,8 +339,8 @@ async function boot(): Promise<void> {
   refreshMenu(); applyRadius();
   if (cloud.code) {
     // On laisse 5 secondes à la version en ligne avant de permettre de jouer, puis on continue sans l'attendre.
-    waiting = 'Recherche de tes mondes en ligne';
-    void Promise.race([cloud.sync(), new Promise(r => setTimeout(r, 5000))]).then(() => { waiting = ''; });
+    const search = waiting = 'Recherche de tes mondes en ligne';
+    void Promise.race([cloud.sync(), new Promise(r => setTimeout(r, 5000))]).then(() => { if (waiting === search) waiting = ''; });
   }
 
   // ---- Boucle de jeu ----

@@ -1,4 +1,4 @@
-import { cloudReady, readCode, showCode, type Cloud } from './cloud';
+import { cloudReady, readCode, type Cloud } from './cloud';
 import type { Store, WorldRow } from './storage';
 
 interface Acts {
@@ -101,9 +101,9 @@ export class WorldsMenu {
       return [title, el('p', {}, 'Retrouve tes mondes sur un autre appareil, avec un code. Le jeu marche toujours sans connexion.'),
         button('Activer', () => void this.act(() => c.activate()), 'wide'), button('J\'ai déjà un code', () => this.ask({ what: 'join' }), 'wide')];
     }
-    if (this.asking?.what === 'leave') return [title, el('div', { className: 'ask' }, el('p', {}, `As-tu noté ton code ${showCode(c.code)} ? Sans lui, les mondes en ligne sont perdus. Ceux de cet appareil restent ici.`),
+    if (this.asking?.what === 'leave') return [title, el('div', { className: 'ask' }, el('p', {}, `As-tu noté ton code ${c.code} ? Sans lui, les mondes en ligne sont perdus. Ceux de cet appareil restent ici.`),
       button('Déconnecter', () => { this.asking = null; c.leave(); }, 'danger'), button('Annuler', () => this.ask(null)))];
-    const code = showCode(c.code);
+    const code = c.code;
     const copy = button(this.copied ? 'Copié' : 'Copier le code', () => { navigator.clipboard?.writeText(code).then(() => { this.copied = true; void this.refresh(); setTimeout(() => { this.copied = false; void this.refresh(); }, 2500); }, () => undefined); }, 'wide');
     const sync = button('Synchroniser', () => void c.sync(), 'wide'); sync.disabled = c.busy;
     return [title, el('p', {}, 'Ton code, à garder secret. Écris-le sur un autre appareil pour y retrouver tes mondes.'), el('div', { className: 'code' }, code),
