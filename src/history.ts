@@ -72,6 +72,12 @@ export class History {
     if (!s.cells.has(k)) { s.cells.set(k, was); this.total++; this.trim(); }
   }
 
+  /** Un autre joueur vient de changer cette case : annuler ne doit plus y toucher. */
+  release(x: number, y: number, z: number): void {
+    const k = pack(x, y, z);
+    for (const s of [...this.done, ...this.undone]) if (s.cells.delete(k)) this.total--;
+  }
+
   undo(): { x: number; y: number; z: number }[] | null { return this.flip(this.done, this.undone, true); }
   redo(): { x: number; y: number; z: number }[] | null { return this.flip(this.undone, this.done, false); }
 

@@ -103,6 +103,9 @@ export class WorldMap {
   private height = 1;
   /** Lieux remarquables ; `box` : étiquette à l'écran (gauche, haut, droite, bas), si elle s'y trouve. */
   private places: { x: number; y: number; z: number; name: string; tag: HTMLElement; wide: number; box: [number, number, number, number] | null }[] = [];
+  /** Les autres joueurs, dans une partie à plusieurs. */
+  mates: () => { id: number; name: string; x: number; y: number; z: number }[] = () => [];
+  private friends = new Map<number, HTMLElement>();
   private dirty = true; private tick = 0;
   private keys = new Set<string>();
   private pane = $('map'); private label = $('map-me'); private needle = $('map-needle');
@@ -159,7 +162,7 @@ export class WorldMap {
         set.add(`${Math.floor(x / s)},${Math.floor(z / s)}`);
       }
     }
-    $('map-places').replaceChildren(...this.places.map(p => p.tag));
+    $('map-places').replaceChildren(...this.places.map(p => p.tag)); this.friends.clear();
     for (const p of this.places) p.wide = p.tag.offsetWidth;
     this.view.mapMode(true); this.choose(null);
     this.find(); this.at = { x: this.player.x, y: this.player.y, z: this.player.z };
@@ -272,12 +275,12 @@ export class WorldMap {
     if (this.seek) { this.at.x = glide(this.at.x, this.player.x, 0.02); this.at.z = glide(this.at.z, this.player.z, 0.02); }
     const home = Math.hypot(this.at.x - this.player.x, this.at.z - this.player.z) < 4;
     this.at.y = glide(this.at.y, home ? this.player.y + 1 : Math.max(SEA, this.world.terrain.height(Math.floor(this.at.x), Math.floor(this.at.z))) + 1, 0.02);
-    if (!this.dirty) return;
+    if (!this.dirty) { this.tagMates(); return; }
     this.dirty = false;
     this.place();
     this.stream(8);
     this.view.renderMap(this.camera);
-    this.tag(); this.tagPlaces();
+    this.tag(); this.tagPlaces(); this.tagMates();
   }
   private place(): void {
     const c = this.camera, w = this.view.camera.aspect;
@@ -314,6 +317,20 @@ export class WorldMap {
     if (this.label.textContent !== text) this.label.textContent = text;
     const half = this.label.offsetWidth / 2 + 10, qx = clamp(px, half, innerWidth - half);
     this.label.style.transform = `translate(${qx}px, ${qy}px) translate(-50%, -100%)`;
+  }
+
+  /** Les autres bougent pendant qu'on regarde la carte : seule leur étiquette est déplacée, l'image n'est pas redessinée. */
+  private tagMates(): void {
+    const list = this.mates(), v = new THREE.Vector3();
+    for (const [id, tag] of this.friends) if (!list.some(m => m.id === id)) { tag.remove(); this.friends.delete(id); }
+    for (const m of list) {
+      let tag = this.friends.get(m.id);
+      if (!tag) { tag = document.createElement('div'); tag.className = 'mate'; this.friends.set(m.id, tag); $('map-places').append(tag); }
+      if (tag.textContent !== m.name) tag.textContent = m.name;
+      v.set(m.x, m.y + 2, m.z).project(this.camera);
+      tag.hidden = v.z > 1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05;
+      tag.style.transform = `translate(${((v.x + 1) / 2) * innerWidth}px, ${((1 - v.y) / 2) * this.height}px) translate(-50%, -100%)`;
+    }
   }
 
   /** Étiquettes des lieux, les plus proches du centre d'abord ; quand deux se gênent, la suivante ne garde que son étoile. */

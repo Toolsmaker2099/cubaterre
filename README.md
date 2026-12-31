@@ -1,11 +1,11 @@
 # Cubaterre (nom provisoire)
 
-Jeu de construction par blocs, créatif et solo. Three.js + TypeScript, site statique.
+Jeu de construction par blocs, créatif, seul ou à plusieurs. Three.js + TypeScript, site statique.
 
 - `npm install`, puis `npm run dev` pour développer.
 - `npm run build` produit le site dans `dist/` (installable, jouable hors ligne).
 - `npm run build:lien` produit la version de test en un seul fichier dans `dist-lien/`.
-- `src/world.ts` : `World.apply()` est le seul point qui modifie un bloc. Le multijoueur s'y branchera (`'local'` / `'remote'`).
+- `src/world.ts` : `World.apply()` est le seul point qui modifie un bloc. Les gestes du joueur sont `'local'`, ceux des autres `'remote'`.
 - `src/terrain.ts` : relief déterministe à partir d'une graine et d'un type (`KINDS`). Le modifier change les mondes déjà créés. Un numéro partagé (`D482913`) contient la lettre du type et la graine.
 - `src/storage.ts` : IndexedDB, plusieurs mondes ; pour chacun, graine + joueur + trains + blocs modifiés seulement. `src/worldsmenu.ts` : liste des mondes dans le menu.
 - `src/blocks.ts` : registre des blocs. Ne jamais renuméroter les identifiants.
@@ -19,11 +19,20 @@ Chaque envoi sur `main` construit le site et le publie sur GitHub Pages (`.githu
 Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est généré par `vite.config.ts` à partir de `sw.template.js`.
 
 ## Eau, TNT, personnage
-- `src/fluid.ts` : écoulement (identifiant 13 = source, 16 à 22 = eau courante). En multijoueur, un seul poste devra le calculer.
+- `src/fluid.ts` : écoulement (identifiant 13 = source, 16 à 22 = eau courante). À plusieurs, seul celui qui a provoqué l'écoulement le calcule.
 - `src/tnt.ts` : charges allumées et explosions, dégâts appliqués via `World.apply()`. Force et mèche de chaque explosif : `BOMBS` dans `src/blocks.ts`. Une grosse explosion s'étale sur plusieurs images pour ne pas figer un téléphone.
 - `src/drill.ts` : foreuse, galerie de 3 sur 3 (droite, en pente ou puits). Identifiants 200 à 202 : explosifs, 203 : foreuse, 204 à 209 libres.
 - `src/look.ts` : apparences (personnages tout prêts, coiffures, tenues, accessoires), toutes originales et dessinées en boîtes. `src/character.ts` : écran « Mon personnage ». Le choix est gardé sur l'appareil (`cubaterre.personnage`) et vaut pour tous les mondes.
 - `src/avatar.ts` : corps du personnage et animations ; `WorldView.follow()` gère les trois vues.
+
+## À plusieurs
+- `src/party.ts` : lien avec une partie. Chaque geste est montré tout de suite, envoyé par paquets, puis confirmé ou refusé par le serveur, dont l'ordre fait foi. À chaque connexion, le monde d'ici est remis exactement comme celui du serveur.
+- `src/rules.ts` : autorisations, auteur de chaque bloc et messages échangés. Partagé par le jeu et le serveur ; augmenter `PROTOCOL` si le format change.
+- `src/mateview.ts` : les autres joueurs. `src/partypanel.ts` : messages tout prêts, joueurs, autorisations.
+- `serveur/partie.ts` : Worker Cloudflare « cubaterre-parties », un Durable Object (SQLite) par partie, liaison `PARTIES`, classe `Partie`. `npm run build:serveur` donne `dist-serveur/partie.js`. Il n'est pas publié par GitHub : le déposer à la main, avant le site si `PROTOCOL` change. Un nouveau bloc avec plusieurs états (porte, lampe) demande aussi de le republier.
+- Son adresse est `VITE_PARTIES_URL` dans `.env` ; vide, tout le jeu à plusieurs est masqué.
+- Monde ouvert à plusieurs : la vraie version est sur le serveur, l'hôte en garde une copie sur son appareil. Un invité ne garde que la fiche de la partie (`room.guest`).
+- Pas encore partagés : explosifs et trains, bloqués par `soon()` dans `src/main.ts`.
 
 ## Annuler et rétablir
 - `src/history.ts` : `world.history` garde en mémoire les 100 derniers coups (80 000 cases au plus), jusqu'au changement de monde ou à la fermeture. `World.apply()` y note chaque bloc.

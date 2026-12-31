@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Cubaterre</title>
-<meta name="claude:search" content="Jeu de construction en blocs en 3D, en français, dans l'esprit des jeux voxel de type bac à sable. On dirige un petit explorateur à chapeau, ou un personnage choisi et habillé soi-même, vu de dos, de face ou par ses yeux. On explore un monde généré, on marche, saute, vole, casse et pose des dizaines de blocs, en douze couleurs, dont de l'eau qui s'écoule, de la TNT qui explose et des rails. On conduit une locomotive et ses wagons sur ces rails. Mode créatif, solo, au clavier et à la souris ou au doigt. Le menu s'affiche par-dessus un paysage cubique coloré.">
+<meta name="claude:search" content="Jeu de construction en blocs en 3D, en français, dans l'esprit des jeux voxel de type bac à sable. On dirige un petit explorateur à chapeau, ou un personnage choisi et habillé soi-même, vu de dos, de face ou par ses yeux. On explore un monde généré, on marche, saute, vole, casse et pose des dizaines de blocs, en douze couleurs, dont de l'eau qui s'écoule, de la TNT qui explose et des rails. On conduit une locomotive et ses wagons sur ces rails. Mode créatif, seul ou à plusieurs, au clavier et à la souris ou au doigt. Le menu s'affiche par-dessus un paysage cubique coloré.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="description" content="Un monde entier en blocs à explorer, creuser et construire.">
 <meta name="theme-color" content="#3f8fd8">
@@ -31,6 +31,17 @@
   <button id="b-pause" type="button" aria-label="Pause"><svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor"><path d="M3 2h4v14H3zM11 2h4v14h-4z"/></svg></button>
   <button id="b-view" type="button" aria-label="Changer de vue"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="7" r="4.5"/><path d="M4 21c0-5 3.5-8 8-8s8 3 8 8z"/></svg></button>
   <button id="b-map" type="button" aria-label="Carte du monde"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 6l6-2.5 6 2.5 6-2.5v14.5l-6 2.5-6-2.5-6 2.5zM9 3.5V18M15 6v14.5"/></svg></button>
+  <button id="b-party" type="button" aria-label="Joueurs et messages"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-6 5v-5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/></svg><span>Joueurs</span><b id="b-party-n">1</b></button>
+  <p id="net" role="status" hidden>Connexion perdue. Nouvel essai en cours.</p>
+  <section id="party" aria-label="Joueurs et messages" hidden>
+    <div id="party-top"><h2>Dire aux autres</h2><button id="party-close" type="button" aria-label="Fermer"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M3 3l12 12M15 3L3 15"/></svg></button></div>
+    <div id="party-in">
+      <div id="says"></div>
+      <h2>Joueurs</h2>
+      <ul id="party-list"></ul>
+      <div id="party-invite"><p>Code pour inviter : <b id="party-code"></b></p><button id="party-send" type="button">Copier le lien</button></div>
+    </div>
+  </section>
   <div id="ways" role="group" aria-label="Aiguillage devant le train" hidden>
     <button id="b-left" type="button"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path/></svg><span></span></button>
     <button id="b-right" type="button"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path/></svg><span></span></button>
@@ -89,6 +100,7 @@
       <dt>B</dt><dd>ouvrir la bibliothèque de blocs</dd>
       <dt>T et G</dt><dd>zoomer et dézoomer (ou Ctrl + molette)</dd>
       <dt>M</dt><dd>ouvrir la carte : glisser pour tourner, clic droit pour se déplacer, molette pour zoomer, clic pour choisir où se téléporter</dd>
+      <dt>J</dt><dd>à plusieurs : joueurs et messages</dd>
       <dt>V</dt><dd>changer de vue (dos, face, yeux)</dd>
       <dt>E</dt><dd>allumer ou éteindre, ouvrir, dormir, monter dans un train ou en descendre</dd>
       <dt>En train</dt><dd>Z avancer, S freiner et reculer, Q et D choisir la voie à un aiguillage</dd>
@@ -105,6 +117,7 @@
       <dt>Bouton Blocs</dt><dd>choisir les blocs de la barre</dd>
       <dt>Bouton visage</dt><dd>changer de vue (dos, face, yeux)</dd>
       <dt>Bouton carte</dt><dd>voir le monde en relief : un doigt pour tourner, deux doigts pour zoomer et se déplacer, toucher un endroit pour s'y téléporter</dd>
+      <dt>Bouton Joueurs</dt><dd>à plusieurs : envoyer un message, voir qui est là, donner les autorisations</dd>
       <dt>Bouton jaune</dt><dd>vise une lampe, un lit, un explosif ou un train pour le voir</dd>
       <dt>En train</dt><dd>joystick en haut pour avancer, en bas pour freiner et reculer</dd>
       <dt>Aiguillage</dt><dd>le toucher pour changer de voie, ou choisir avec les deux boutons qui s'affichent en approchant</dd>

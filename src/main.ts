@@ -16,8 +16,10 @@ import { boom, chuff, clack, click, crackle, lullaby, sound, thud, unlockSound, 
 import { SignEditor } from './signeditor';
 import { CharacterScreen } from './character';
 import { Cloud } from './cloud';
-import { loadPrefs, local, savePrefs, Store, toEdits, type SavedPlayer } from './storage';
-import { CS, H, type Kind } from './terrain';
+import { chunksOf, Party, PartyError, partyReady, pseudo, readParty } from './party';
+import { PartyPanel } from './partypanel';
+import { loadPrefs, local, savePrefs, Store, toEdits, type Room, type SavedPlayer, type WorldRow } from './storage';
+import { CS, H, isKind, type Kind } from './terrain';
 import { Explosives } from './tnt';
 import { isCar, Trains, wrapAngle, type Ahead, type Car } from './trains';
 import { WorldView, type Eyes, type TimeOfDay } from './view';
@@ -34,17 +36,19 @@ async function boot(): Promise<void> {
   catch (e) { console.error(e); $('status').textContent = "Ce navigateur n'arrive pas à afficher la 3D (WebGL 2). Essaie avec une version récente de Chrome, Firefox, Edge ou Safari."; return; }
 
   /** L'apparence appartient au joueur : la même dans tous ses mondes. */
-  const character = new CharacterScreen($('character'), look => view.avatar.dress(look));
+  let dressing = 0;
+  const character = new CharacterScreen($('character'), look => { view.avatar.dress(look); clearTimeout(dressing); dressing = setTimeout(() => party.dress(), 800); });
 
   const store = await Store.open(), prefs = loadPrefs();
   type Opened = NonNullable<Awaited<ReturnType<Store['load']>>>;
   const newest = async (): Promise<Opened | null> => {
-    const rows = await store.list(), last = local.get('monde'), row = rows.find(r => r.id === last) ?? rows[0];
+    // La partie d'un autre joueur se rejoint depuis la liste : au démarrage, on montre un monde d'ici.
+    const rows = (await store.list()).filter(r => !r.room?.guest), last = local.get('monde'), row = rows.find(r => r.id === last) ?? rows[0];
     return row ? store.load(row.id) : null;
   };
   const saved = await newest().catch(e => { console.warn(e); return null; });
   /** Monde ouvert. `stored` : il existe déjà sur l'appareil ; un monde jamais joué n'est pas enregistré. */
-  let current = { id: saved?.row.id ?? crypto.randomUUID(), name: saved?.row.name ?? 'Mon monde', seed: saved?.row.seed ?? FIRST_SEED, kind: saved?.row.kind ?? 'varie' as Kind, stored: !!saved };
+  let current = { id: saved?.row.id ?? crypto.randomUUID(), name: saved?.row.name ?? 'Mon monde', seed: saved?.row.seed ?? FIRST_SEED, kind: saved?.row.kind ?? 'varie' as Kind, room: saved?.row.room as Room | undefined, stored: !!saved };
   let world = new World(current.seed, saved ? toEdits(saved.chunks) : undefined, current.kind);
   let hasGame = !!saved?.row.player;
   const player = new Player(world);
@@ -61,10 +65,11 @@ async function boot(): Promise<void> {
     const w = current, sig = signature();
     if (!hasGame || (w.stored && !dirty.size && !trainsEdited && sig === lastSaved)) return;
     const keys = [...dirty], edited = keys.length > 0 || trainsEdited, create = !w.stored, before = lastSaved;
+    const guest = !!w.room?.guest;
     dirty.clear(); trainsEdited = false; w.stored = true; lastSaved = sig;
     const rows = keys.map(k => ({ cx: Math.floor(k / 65536) - 32768, cz: (k % 65536) - 32768, edits: world.edits.get(k)! }));
     try {
-      await store.save(w, create, edited, snapshot(), trains.save(), world.saveSigns(), rows);
+      await store.save(w, create, edited, snapshot(), guest ? [] : trains.save(), guest ? [] : world.saveSigns(), guest ? [] : rows);
       if (create) { local.set('monde', w.id); void worlds.refresh(); }
       if (edited) cloud.touch();
     } catch (e) {
@@ -75,6 +80,32 @@ async function boot(): Promise<void> {
   };
   /** Les trains ne sont pas des blocs : on programme leur sauvegarde à part. */
   const hasEdit = () => { hasGame = true; trainsEdited = true; if (!timer) timer = setTimeout(save, 400); };
+  // ---- Partie à plusieurs (party.ts) ----
+  /** Avant l'entrée dans une partie, le bouton Jouer attend. */
+  let joining = '', swings = 0, panel: PartyPanel | null = null;
+  const party: Party = new Party({
+    me: () => ({ name: pseudo.get() || 'Joueur', look: character.current }),
+    changed: () => panel?.refresh(),
+    tell: t => tell(t),
+    said: (p, t) => toast(`${p.name} : ${t}`),
+    touched: () => { if (ready && !ride && !player.fits(player.x, player.y, player.z)) player.unstick(); },
+    over: e => void ended(e),
+  });
+  /** La partie s'arrête pour nous : le monde de l'hôte lui reste, un invité retourne dans un monde à lui. */
+  const ended = async (e: PartyError) => {
+    pause();
+    const { id, room } = current;
+    if (e.why !== 'ailleurs' && e.why !== 'version') {
+      if (room?.guest) { await store.remove(id); await openLatest(); }
+      else if (e.why === 'fini' || e.why === 'inconnu') { current.room = undefined; await store.link(id, undefined); party.detach(); void worlds.refresh(); }
+    } else if (room?.guest) await openLatest();
+    tell(e.message);
+  };
+  /** Se connecte à la partie du monde affiché. Sans réseau, l'hôte peut s'y promener, et la connexion est réessayée. */
+  const reach = (room: Room) => {
+    joining = 'Connexion à la partie';
+    party.join(room).catch(e => { if (e instanceof PartyError && e.why !== 'réseau') return ended(e); }).finally(() => { if (current.room?.key === room.key) joining = ''; });
+  };
   const watch = (w: World) => w.onEdit((e, _before, origin) => {
     dirty.add(chunkKey(e.x >> 4, e.z >> 4));
     if (!timer) timer = setTimeout(save, 400);
@@ -121,7 +152,9 @@ async function boot(): Promise<void> {
     w.history.cancel = s => tnt.cancel(s);
   };
   const settle = (o: Opened | null) => {
-    enter(world);
+    enter(world); joining = '';
+    if (!current.room) party.leave();
+    else { if (!party.ready(current.room)) reach(current.room); party.attach(world); }
     if (o) { trains.load(o.row.trains); world.loadSigns(o.row.signs); }
     if (o?.row.player) { const { slot: _s, bar: _b, ...p } = o.row.player; Object.assign(player, { vx: 0, vy: 0, vz: 0 }, p); } else spawn();
   };
@@ -129,7 +162,7 @@ async function boot(): Promise<void> {
   /** Change de monde. L'ancien doit déjà être enregistré. Sans `o`, crée un monde neuf. */
   const show = (o: Opened | null, name = 'Mon monde', seed = Math.floor(Math.random() * 1e9), kind: Kind = 'varie') => {
     ready = false; dirty.clear(); trainsEdited = false; clearTimeout(timer); timer = 0;
-    current = o ? { id: o.row.id, name: o.row.name, seed: o.row.seed, kind: o.row.kind ?? 'varie', stored: true } : { id: crypto.randomUUID(), name, seed, kind, stored: false };
+    current = o ? { id: o.row.id, name: o.row.name, seed: o.row.seed, kind: o.row.kind ?? 'varie', room: o.row.room, stored: true } : { id: crypto.randomUUID(), name, seed, kind, room: undefined, stored: false };
     hasGame = !!o?.row.player;
     world = new World(current.seed, o ? toEdits(o.chunks) : undefined, current.kind);
     if (o) local.set('monde', current.id);
@@ -155,6 +188,8 @@ async function boot(): Promise<void> {
     const block = world.raycast(from, dir, reach, water), car = trains.pick(from, dir, reach, ride);
     return car && (!block || car.t < block.t) ? { block: null, car: car.car } : { block, car: null };
   };
+  /** Ce qui n'est pas encore partagé entre joueurs. */
+  const soon = (what: string) => { if (current.room) toast(`${what} à plusieurs, c'est pour bientôt. En attendant, ça marche dans un monde à toi seul.`); return !!current.room; };
   const board = (car: Car) => {
     ride = car; player.flying = false; turnLeft = 0;
     const p = trains.pose(car); rideYaw = p.yaw;
@@ -208,7 +243,10 @@ async function boot(): Promise<void> {
     if (next.some(touches) && !player.makeRoom()) { applyAll(before); toast('Il n\'y a pas la place : recule un peu.'); return; }
     thud('place');
   };
+  /** Un autre joueur est-il dans cette case ? */
+  const someone = (b: Placed) => { const now = performance.now(); return [...party.mates.values()].some(m => { if (!m.here) return false; const p = m.pose(now); return b.x < p.x + 0.3 && b.x + 1 > p.x - 0.3 && b.z < p.z + 0.3 && b.z + 1 > p.z - 0.3 && b.y < p.y + 1.8 && b.y + 1 > p.y; }); };
   const editSign = (x: number, y: number, z: number) => {
+    if (current.room && !party.mayWrite(x, y, z)) return;
     const w = world;
     writer.edit(w.signs.get(`${x},${y},${z}`)?.[3] ?? '', text => { if (world === w) { w.history.run(() => w.write(x, y, z, text)); thud('place'); } }, w.get(x, y, z) === PLACE);
   };
@@ -302,7 +340,7 @@ async function boot(): Promise<void> {
   };
   const act: Actions['act'] = (kind, at) => {
     if (!playing || asleep || writer.open) return;
-    placeCamera(); if (kind !== 'pick') view.avatar.swing();
+    placeCamera(); if (kind !== 'pick') { view.avatar.swing(); swings++; }
     if (kind === 'place') {
       const now = performance.now(), again = now - lastPlace < 350;
       lastPlace = now;
@@ -312,6 +350,7 @@ async function boot(): Promise<void> {
     if (kind === 'light' && ride) { leave(); return; }
     if (hotbar.held === DRILL && kind === 'break') { dig(); return; }
     const held = hotbar.held, { block: hit, car } = aim(at, kind === 'break' && held === WATER);
+    if (car && kind !== 'pick' && soon('Les trains')) { spent = true; return; }
     if (car) {
       if (kind === 'break') { const p = trains.pose(car); trains.remove(car); view.burst(p.x - 0.5, p.y, p.z - 0.5, BLOCKS[car.kind].color); thud('break'); }
       else if (kind === 'pick') hotbar.take(car.kind);
@@ -323,7 +362,7 @@ async function boot(): Promise<void> {
     if (held === DRILL && kind === 'place') { dig(); return; }
     if (!hit) return;
     // Toucher une TNT l'allume ; les explosifs plus forts attendent le bouton Allumer ou la touche E.
-    if (hit.id in BOMBS && (kind === 'light' || (kind === 'place' && hit.id === TNT && held !== TNT))) { tnt.light(hit.x, hit.y, hit.z); thud('place'); return; }
+    if (hit.id in BOMBS && (kind === 'light' || (kind === 'place' && hit.id === TNT && held !== TNT))) { if (soon('Les explosifs')) { spent = true; return; } tnt.light(hit.x, hit.y, hit.z); thud('place'); return; }
     if ((kind === 'light' || kind === 'place') && canOpen(hit.id)) { spent = true; useDoor(hit.x, hit.y, hit.z); return; }
     if (kind === 'light' || kind === 'place') {
       if (isBed(hit.id)) { spent = true; lieDown(hit.x, hit.y, hit.z); return; }
@@ -340,6 +379,7 @@ async function boot(): Promise<void> {
     }
     const x = hit.x + hit.nx, y = hit.y + hit.ny, z = hit.z + hit.nz;
     if (y >= H) { toast('Limite de hauteur atteinte.'); return; }
+    if (isCar(held) && soon('Les trains')) { spent = true; return; }
     if (isCar(held)) {
       const on = IS_RAIL[hit.id] ? hit : IS_RAIL[world.get(x, y, z)] ? { x, y, z } : null;
       spent = true;
@@ -370,11 +410,11 @@ async function boot(): Promise<void> {
     const free = (a: number, b: number, c: number) => b < H && IS_FREE[world.get(a, b, c)] === 1;
     const list = planObject(world, held, hit, player.yaw, free) ?? plan(world, held, hit, player.yaw, free);
     if (typeof list === 'string') { toast(list); return; }
-    if (list.some(touches) || !applyAll(list)) return;
+    if (list.some(touches) || list.some(b => BLOCKS[b.id].solid && someone(b)) || !applyAll(list)) return;
     thud('place');
     // Garder le doigt appuyé ne doit pas ouvrir la porte qu'on vient de poser.
     if (canOpen(held) || TOGGLE[held] || isBed(held)) spent = true;
-    if (hasText(held)) { spent = true; editSign(list[0].x, list[0].y, list[0].z); }
+    if (hasText(held) && world.get(list[0].x, list[0].y, list[0].z) === list[0].id) { spent = true; editSign(list[0].x, list[0].y, list[0].z); }
   };
   const input = new Input(canvas, {
     look(dx, dy) {
@@ -392,6 +432,7 @@ async function boot(): Promise<void> {
     },
     zoom: k => { if (playing) zoomBy(k); },
     library: () => hotbar.toggle(true),
+    party: () => panel?.toggle(true),
     map: () => { if (!playing || asleep || writer.open || hotbar.open) return; $('toast').classList.remove('show'); view.stream(player.x + scoutX, player.z + scoutZ, 30); map.show(world); },
     undo: () => travel(true),
     redo: () => travel(false),
@@ -410,6 +451,13 @@ async function boot(): Promise<void> {
     arriving = true;
     if (over) toast('Te voilà au-dessus de l\'eau, en vol.');
   });
+  map.mates = () => [...party.mates].filter(([, m]) => m.here).map(([id, m]) => ({ id, name: m.person.name, ...m.pose(performance.now()) }));
+  panel = new PartyPanel(party, {
+    opened: open => { if (open) { hotbar.toggle(false); input.stop(); $('toast').classList.remove('show'); } else if (playing) input.start(); },
+    allowed: () => playing && !writer.open && !asleep && !map.open,
+    said: t => toast(`Toi : ${t}`),
+  });
+  panel.refresh();
   player.autoJump = input.touch;
   document.body.classList.toggle('touch', input.touch);
 
@@ -451,22 +499,27 @@ async function boot(): Promise<void> {
     chosen: id => { view.hold(id); explain(id); },
     /** Le jeu continue derrière la bibliothèque, mais ne reçoit plus les commandes. */
     opened: open => { if (open) { input.stop(); local.set('blocs-vus', '1'); $('toast').classList.remove('show'); } else if (playing) { input.start(); explain(hotbar.held); } },
-    allowed: () => playing && !writer.open && !asleep,
+    allowed: () => playing && !writer.open && !asleep && !panel?.open,
   });
   hotbar.load(saved?.row.player);
   const writer = new SignEditor(open => { if (open) { hotbar.toggle(false); input.stop(); $('toast').classList.remove('show'); } else if (playing) input.start(); });
 
   // ---- Menu ----
   function toast(t: string): void { const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => e.classList.remove('show'), 1800 + t.length * 38); }
+  /** Dit quelque chose au joueur, qu'il soit dans le jeu ou dans le menu. */
+  function tell(t: string): void { if (playing) toast(t); else if (ready) $('status').textContent = t; }
   const play = $<HTMLButtonElement>('play');
   const refreshMenu = () => { play.textContent = hasGame ? 'Reprendre' : 'Jouer'; };
   function pause(): void {
     if (!playing) return;
-    playing = false; map.close(); writer.close(true); hotbar.toggle(false); if (asleep) wake(); input.stop(); document.body.classList.remove('playing'); refreshMenu();
+    playing = false; map.close(); panel?.toggle(false); writer.close(true); hotbar.toggle(false); if (asleep) wake(); input.stop(); document.body.classList.remove('playing'); refreshMenu();
     void save().then(() => { void worlds.refresh(); cloud.push(); });
   }
   play.addEventListener('click', () => {
     if (!ready) return;
+    // La partie a été quittée pour un autre appareil : on y revient.
+    if (current.room && !party.room) { reach(current.room); party.attach(world); }
+    $('status').textContent = '';
     unlockSound(); keepStorage(); hasGame = true; playing = true; document.body.classList.add('playing'); play.blur(); input.start();
     if (input.touch) player.autoJump = true;
     if (!local.get('blocs-vus')) toast(input.touch ? 'Nouveau : touche Blocs, au bout de la barre, pour choisir parmi tous les blocs et les couleurs.' : 'Nouveau : appuie sur B pour choisir parmi tous les blocs et les couleurs.');
@@ -512,15 +565,75 @@ async function boot(): Promise<void> {
   });
   const worlds: WorldsMenu = new WorldsMenu(store, cloud, {
     current: () => current.id,
-    open: async id => { if (id === current.id) return; await save(); const o = await store.load(id); if (o) show(o); },
+    open: async id => {
+      if (id === current.id) return;
+      await save();
+      const o = await store.load(id);
+      if (!o) return;
+      if (o.row.room?.guest) { const bad = await visit(o.row.room, o.row); if (bad) tell(bad); } else show(o);
+    },
+    share: async () => {
+      hasGame = true; await save();
+      const name = pseudo.get();
+      try {
+        const room = await Party.create({ name, look: character.current, world: current.name, seed: current.seed, kind: current.kind, trains: trains.save(), signs: world.saveSigns(), chunks: [...world.edits].map(([k, m]) => [`${Math.floor(k / 65536) - 32768},${(k % 65536) - 32768}`, [...m].flat()]) });
+        room.host = name; current.room = room; await store.link(current.id, room);
+        reach(room); party.attach(world);
+        return null;
+      } catch (e) { return e instanceof Error ? e.message : String(e); }
+    },
+    unshare: async () => {
+      const room = current.room;
+      if (!room) return null;
+      try { await Party.close(room); } catch (e) { return (e as Error).message; }
+      current.room = undefined; party.leave(); await store.link(current.id, undefined); await save(); cloud.push();
+      return null;
+    },
+    enter: async code => {
+      await save();
+      const known = (await store.list()).find(r => r.room?.code === code);
+      if (known && !known.room!.guest) { if (known.id !== current.id) { const o = await store.load(known.id); if (o) show(o); } return null; }
+      return visit(known?.room ?? { code, key: crypto.randomUUID(), guest: true }, known);
+    },
     create: async (name, kind, seed) => { await save(); show(null, name, seed, kind); hasGame = true; await save(); refreshMenu(); },
     rename: async (id, name) => { if (id === current.id) { current.name = name; if (!current.stored) return; } await store.rename(id, name); cloud.push(); },
-    remove: async id => { if (id === current.id) await save(); await store.remove(id); cloud.push(); if (id === current.id) await openLatest(); },
+    remove: async id => {
+      if (id === current.id) await save();
+      const room = (await store.list()).find(r => r.id === id)?.room;
+      if (room && !room.guest) await Party.close(room).catch(e => console.warn(e));
+      await store.remove(id); cloud.push(); if (id === current.id) await openLatest();
+    },
   });
+  /** Entre dans la partie d'un autre joueur. Renvoie un message en cas d'échec : on reste alors dans le monde affiché. */
+  async function visit(room: Room, row?: WorldRow): Promise<string | null> {
+    try {
+      const s = await party.join(room), host = party.host;
+      // Première visite : on arrive près de l'hôte s'il est là.
+      const near = !row?.player && host ? party.mates.get(host.id) : undefined;
+      for (let i = 0; i < 12 && near && !near.here; i++) await new Promise(r => setTimeout(r, 100));
+      const at = near?.here ? near.pose(performance.now()) : null, now = Date.now();
+      const next: WorldRow = { id: crypto.randomUUID(), seed: s.seed, trains: [], created: now, version: '', changed: 0, stamp: 0, ...row, player: row?.player ?? null, name: s.name, kind: isKind(s.kind) ? s.kind : 'varie', updated: now, room: { ...room, host: host?.name } };
+      // Un pas à côté, pour ne pas arriver dans son dos ; sans place, on est décalé au chargement.
+      const a = Math.random() * 6.28;
+      if (at) next.player = { x: at.x + Math.cos(a) * 1.3, y: at.y, z: at.z + Math.sin(a) * 1.3, yaw: at.yaw, pitch: 0, flying: at.flying, slot: 0, bar: [...hotbar.ids] };
+      if (!row) await store.add(next); else await store.link(row.id, next.room);
+      show({ row: { ...next, trains: Array.isArray(s.trains) ? s.trains : [], signs: s.signs }, chunks: chunksOf(s) });
+      hasGame = true; refreshMenu();
+      return null;
+    } catch (e) {
+      if (!(e instanceof PartyError)) throw e;
+      if (row && (e.why === 'inconnu' || e.why === 'fini' || e.why === 'sorti')) await store.remove(row.id);
+      if (current.room) { reach(current.room); party.attach(world); } else party.leave();
+      return e.message;
+    }
+  }
   void worlds.refresh();
   setupPwa($<HTMLButtonElement>('install'), $('install-help'));
   $('version').textContent = `Version ${__VERSION__}`;
   refreshMenu(); applyRadius();
+  const invited = partyReady ? readParty(location.hash) : null;
+  if (invited) { history.replaceState(null, '', location.pathname + location.search); worlds.invite(invited); }
+  addEventListener('hashchange', () => { const c = partyReady ? readParty(location.hash) : null; if (c) { history.replaceState(null, '', location.pathname + location.search); pause(); worlds.invite(c); } });
   if (cloud.code) {
     // On laisse 5 secondes à la version en ligne avant de permettre de jouer, puis on continue sans l'attendre.
     const search = waiting = 'Recherche de tes mondes en ligne';
@@ -540,6 +653,7 @@ async function boot(): Promise<void> {
     const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
     // L'écran « Mon personnage » cache tout le monde : inutile de le dessiner derrière.
     if (ready && character.open) return;
+    party.place = [player.x, player.y, player.z, player.yaw, player.pitch, (player.grounded || ride ? 1 : 0) | (player.flying ? 2 : 0) | (playing ? 0 : 4), hotbar.held, swings];
     if (map.open) { map.frame(dt); return; }
     // Au-delà de l'allure normale, on charge d'abord le terrain vers lequel le train fonce.
     const rush = ride && playing ? Math.max(0, Math.min(1, (Math.abs(trains.speed(ride)) - 13) / 7)) * 28 : 0, way = rush && ride ? trains.heading(ride) : { x: 0, z: 0 }, ease = 1 - Math.exp(-dt * 2);
@@ -549,7 +663,7 @@ async function boot(): Promise<void> {
     if (!ready) {
       const p = view.progress(player.x, player.z);
       $('status').textContent = `Création du monde ${Math.round(p * 100)} %`;
-      if (p >= 1 && waiting) $('status').textContent = waiting;
+      if (p >= 1 && (waiting || joining)) $('status').textContent = waiting || joining;
       else if (p >= 1) { ready = true; player.unstick(); lastSaved = signature(); $('status').textContent = ''; }
       play.disabled = !ready;
     }
@@ -557,15 +671,16 @@ async function boot(): Promise<void> {
       const go = asleep ? { x: 0, z: 0, up: false, down: false, fast: false } : input.intent();
       sleepOn(dt); tendFires(dt);
       if (ride && (go.up || go.down || !trains.has(ride))) leave();
-      trains.update(dt, ride, -go.z, go.fast);
+      // À plusieurs, les trains restent à l'arrêt tant qu'ils ne sont pas partagés.
+      if (!current.room) trains.update(dt, ride, -go.z, go.fast);
       if (ride) followRide(dt); else { player.update(dt, go); puffAt += dt * 4; }
       const zk = input.zoomKeys();
       if (zk) zoomBy(Math.exp(zk * dt * 1.6));
       zoom += (zoomGoal() - zoom) * (1 - Math.exp(-dt * 16));
-      steam(); fluid.update(dt); tnt.update(dt); placeCamera();
+      steam(); if (!current.room || party.mayBuild) fluid.update(dt); tnt.update(dt); placeCamera();
       shake = Math.max(0, shake - dt * 2);
       if (shake) { view.camera.rotation.x += Math.sin(now / 17) * shake * 0.03; view.camera.rotation.z = Math.sin(now / 23) * shake * 0.03; }
-      target = asleep || writer.open || (input.dragLook && !input.touch) ? { block: null, car: null } : aim(null, hotbar.held === WATER);
+      target = asleep || writer.open || panel?.open || (input.dragLook && !input.touch) ? { block: null, car: null } : aim(null, hotbar.held === WATER);
       drift = 0;
       if (raw < 0.5) { slow.t += raw; slow.n++; }
       if (slow.t > 4) {
@@ -597,11 +712,12 @@ async function boot(): Promise<void> {
     dim(undoButton, !world.history.canUndo); dim(redoButton, !world.history.canRedo);
     document.body.classList.toggle('flying', player.flying);
     view.animate(playing ? dt : 0, asleep ? { ...shown(), yaw: 0, pitch: 0, vx: 0, vy: 0, vz: 0, grounded: true, flying: false } : shown(), !!ride || !!asleep, asleep);
+    view.mates.update(dt, party.mates, world, view.camera.position);
     view.signs.update(dt, world, player.x, player.y, player.z);
     const eye = view.camera.position;
     view.render(dt, playing && player.submerged(eye.y, eye.x, eye.z));
   };
   requestAnimationFrame(frame);
-  Object.assign(window, { cubaterre: { hotbar, map, board, get fluid() { return fluid; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0, kind = RAIL) => placeRail(world, x, y, z, yaw, kind), player, view, input, writer, setTime, get asleep() { return asleep; }, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
+  Object.assign(window, { cubaterre: { hotbar, map, board, party, panel, get fluid() { return fluid; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0, kind = RAIL) => placeRail(world, x, y, z, yaw, kind), player, view, input, writer, setTime, get asleep() { return asleep; }, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
 }
 void boot();

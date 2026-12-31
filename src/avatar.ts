@@ -63,6 +63,7 @@ export class Avatar {
     this.root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(head.clone().cross(down), head, down));
     this.root.position.set(bed.x + 0.5 - head.x * 0.2, bed.y + 0.74, bed.z + 0.5 - head.z * 0.2);
   }
+  dispose(): void { this.body.traverse(o => { if (o instanceof THREE.Mesh && o !== this.held) o.geometry.dispose(); }); this.shadow.geometry.dispose(); this.shadow.material.dispose(); this.mat.dispose(); }
   swing(): void { this.swingT = 1; }
 
   update(dt: number, p: Pose, light: THREE.Color, floor: number | null): void {

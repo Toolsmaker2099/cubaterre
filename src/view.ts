@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Avatar, type Pose } from './avatar';
-import { BLOCKS, BOMBS, DRILL, GLOWS, IS_RAIL, IS_SHAPED, TINTS, type Pass } from './blocks';
+import { AIR, BLOCKS, BOMBS, DRILL, GLOWS, IS_RAIL, IS_SHAPED, TINTS, type Pass } from './blocks';
 import { lampAt, meshChunk, UV } from './mesher';
 import { isSign } from './objects';
 import { aimParts, isFlat, itemParts, type Part } from './shapes';
@@ -11,6 +11,7 @@ import { isSlope, routesOf } from './rails';
 import { makeTexture } from './textures';
 import { carModel, TrainView } from './trainview';
 import { isCar } from './trains';
+import { MateView } from './mateview';
 import { SignView } from './signview';
 import type { Charge } from './tnt';
 import { chunkKey, mod, toChunk, type World } from './world';
@@ -150,6 +151,7 @@ export class WorldView {
   private handGeo = new Map<number, THREE.BufferGeometry>();
   readonly trains: TrainView;
   readonly signs: SignView;
+  readonly mates: MateView;
   world!: World;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -170,6 +172,7 @@ export class WorldView {
     this.avatar = new Avatar();
     this.trains = new TrainView(this.scene, (x, y, z) => this.lightAt(x, y, z));
     this.signs = new SignView(this.scene, (x, y, z) => this.lightAt(x, y, z));
+    this.mates = new MateView(this.scene, { light: (x, y, z) => this.lightAt(x, y, z), hand: id => this.hand(id), shows: (cx, cz) => this.shows(cx, cz) });
     this.scene.add(this.avatar.root, this.avatar.shadow);
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(400, 24, 16), new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3, side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: this.shared, fragmentShader: SKY_FRAG,
@@ -364,10 +367,12 @@ export class WorldView {
   }
 
   /** Bloc tenu en main par le personnage. */
-  hold(id: number): void {
+  hold(id: number): void { this.avatar.hold(...this.hand(id)); }
+  private hand(id: number): [THREE.BufferGeometry, THREE.Material | null] {
+    if (!BLOCKS[id]) id = AIR;
     let g = this.handGeo.get(id);
-    if (!g) this.handGeo.set(id, (g = isCar(id) ? carModel(id) : id === DRILL ? drillModel() : IS_RAIL[id] ? blockGeometry(id, 0.3).scale(1, 0.12, 1) : blockGeometry(id, 0.24)));
-    this.avatar.hold(g, isCar(id) || id === DRILL ? null : BLOCKS[id].pass === 'glass' ? this.mats.glass : this.mats.cutout);
+    if (!g) this.handGeo.set(id, (g = isCar(id) ? carModel(id) : id === AIR ? new THREE.BufferGeometry() : id === DRILL ? drillModel() : IS_RAIL[id] ? blockGeometry(id, 0.3).scale(1, 0.12, 1) : blockGeometry(id, 0.24)));
+    return [g, isCar(id) || id === DRILL ? null : BLOCKS[id].pass === 'glass' ? this.mats.glass : this.mats.cutout];
   }
   /**
    * Place la caméra : dans les yeux du personnage, derrière lui ou devant lui.
@@ -449,7 +454,7 @@ export class WorldView {
   private before: TimeOfDay = 'jour';
   /** La carte est toujours en plein jour, pour rester lisible. */
   mapMode(on: boolean): void {
-    if (on) { this.before = this.time; this.setTime('jour'); this.outline.visible = this.range.visible = false; this.avatar.root.visible = true; this.avatar.shadow.visible = false; }
+    if (on) { this.before = this.time; this.setTime('jour'); this.outline.visible = this.range.visible = false; this.avatar.root.visible = true; this.avatar.shadow.visible = false; this.mates.hide(); }
     else { this.setTime(this.before); this.views.forEach(v => v.meshes.forEach(m => { m.visible = true; })); }
     this.sky.visible = this.bits.m.visible = !on;
     this.scene.background = on ? TIMES.jour.horizon : null;
