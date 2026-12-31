@@ -36,7 +36,7 @@ const FRAG = /* glsl */ `
 precision highp float; precision highp sampler2DArray;
 in vec2 vUv; flat in int vLayer; in float vShade; in float vSky; in float vLamp; in vec3 vW;
 out vec4 outColor;
-uniform sampler2DArray uTex; uniform float uTime; uniform float uWater; uniform float uCut;
+uniform sampler2DArray uTex; uniform float uTime; uniform float uWater; uniform float uCut; uniform float uGlass;
 uniform vec3 uLight; uniform vec3 uFog; uniform vec2 uFogRange;
 void main() {
   vec2 uv = uWater > .5 ? fract((vW.xz + vec2(uTime * .25, uTime * .12)) * .5) : vUv;
@@ -46,7 +46,7 @@ void main() {
   vec3 c = t.rgb * l * vShade;
   float d = distance(vW, cameraPosition);
   float f = smoothstep(uFogRange.x, uFogRange.y, d);
-  float a = 1.;
+  float a = uGlass > .5 ? t.a : 1.;
   if (uWater > .5) {
     vec3 v = normalize(cameraPosition - vW);
     float fr = pow(1. - abs(v.y), 3.);
@@ -148,11 +148,11 @@ export class WorldView {
     };
     const mat = (pass: Pass) => new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: FRAG,
-      uniforms: { ...this.shared, uWater: { value: pass === 'water' ? 1 : 0 }, uCut: { value: pass === 'cutout' ? 1 : 0 } },
-      transparent: pass === 'water', depthWrite: pass !== 'water', side: pass === 'water' ? THREE.DoubleSide : THREE.FrontSide,
+      uniforms: { ...this.shared, uWater: { value: pass === 'water' ? 1 : 0 }, uCut: { value: pass === 'cutout' ? 1 : 0 }, uGlass: { value: pass === 'glass' ? 1 : 0 } },
+      transparent: pass === 'water' || pass === 'glass', depthWrite: pass !== 'water' && pass !== 'glass', side: pass === 'water' ? THREE.DoubleSide : THREE.FrontSide,
     });
-    this.mats = { opaque: mat('opaque'), cutout: mat('cutout'), water: mat('water') };
-    this.avatar = new Avatar(this.mats.cutout);
+    this.mats = { opaque: mat('opaque'), cutout: mat('cutout'), glass: mat('glass'), water: mat('water') };
+    this.avatar = new Avatar();
     this.trains = new TrainView(this.scene, (x, y, z) => this.lightAt(x, y, z));
     this.scene.add(this.avatar.root, this.avatar.shadow);
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(400, 24, 16), new THREE.ShaderMaterial({
@@ -201,7 +201,16 @@ export class WorldView {
     this.renderer.setPixelRatio(ratio); this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     // En portrait, on élargit l'angle vertical pour garder une vue confortable.
-    this.camera.fov = w < h ? 84 : 72;
+    this.fov = w < h ? 84 : 72;
+    this.lens(this.magnify);
+  }
+
+  private fov = 72;
+  private magnify = 1;
+  /** Grossit l'image comme une longue-vue, en resserrant l'angle de vue. */
+  private lens(m: number): void {
+    this.magnify = m;
+    this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(this.fov) / 2) / m));
     this.camera.updateProjectionMatrix();
   }
 
@@ -242,10 +251,12 @@ export class WorldView {
     for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) this.world.ensure(cx + i, cz + j);
     this.drop(key);
     const geo = meshChunk(this.world, this.world.chunks.get(key)!), meshes: THREE.Mesh[] = [];
-    for (const pass of ['opaque', 'cutout', 'water'] as const) {
+    for (const pass of ['opaque', 'cutout', 'water', 'glass'] as const) {
       const g = geo[pass];
       if (!g) continue;
       const m = new THREE.Mesh(g, this.mats[pass]);
+      // L'eau d'un morceau d'abord : on la voit à travers ses vitres.
+      if (pass === 'water') m.renderOrder = -0.5;
       m.position.set(cx * CS, 0, cz * CS); m.updateMatrixWorld(); m.matrixAutoUpdate = false;
       this.scene.add(m); meshes.push(m);
     }
@@ -292,20 +303,23 @@ export class WorldView {
   hold(id: number): void {
     let g = this.handGeo.get(id);
     if (!g) this.handGeo.set(id, (g = isCar(id) ? carModel(id) : id === RAIL ? blockGeometry(id, 0.3).scale(1, 0.12, 1) : blockGeometry(id, 0.24)));
-    this.avatar.hold(g, isCar(id));
+    this.avatar.hold(g, isCar(id) ? null : BLOCKS[id].pass === 'glass' ? this.mats.glass : this.mats.cutout);
   }
   /**
    * Place la caméra : dans les yeux du personnage, derrière lui ou devant lui.
    * En vue extérieure, elle se rapproche s'il y a un mur derrière.
+   * `zoom` change la distance en vue extérieure, et grossit l'image dans les yeux.
    */
-  follow(p: Pose, eye: number, eyes: Eyes): void {
+  follow(p: Pose, eye: number, eyes: Eyes, zoom = 1): void {
+    const m = eyes === 'yeux' ? zoom : 1;
+    if (m !== this.magnify) this.lens(m);
     const cam = this.camera, y = p.y + eye;
     cam.rotation.set(eyes === 'face' ? -p.pitch : p.pitch, p.yaw + (eyes === 'face' ? Math.PI : 0), 0);
     cam.position.set(p.x, y, p.z);
     let dist = 0;
     if (eyes !== 'yeux') {
       const back = new THREE.Vector3(0, 0, 1).applyEuler(cam.rotation), right = new THREE.Vector3(1, 0, 0).applyEuler(cam.rotation);
-      const max = eyes === 'dos' ? 4.4 : 3.4, side = eyes === 'dos' ? 0.6 : 0, up = eyes === 'dos' ? 0.3 : -0.2;
+      const max = (eyes === 'dos' ? 4.4 : 3.4) / zoom, side = eyes === 'dos' ? 0.6 : 0, up = eyes === 'dos' ? 0.3 : -0.2;
       const at = (d: number) => { const k = d / max; return new THREE.Vector3(p.x + back.x * d + right.x * side * k, y + back.y * d + up * k, p.z + back.z * d + right.z * side * k); };
       const clear = (v: THREE.Vector3) => {
         return !this.world.blocked(v.x - 0.17, v.y - 0.17, v.z - 0.17, v.x + 0.17, v.y + 0.17, v.z + 0.17);

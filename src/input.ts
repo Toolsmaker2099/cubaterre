@@ -6,6 +6,9 @@ export interface Actions {
   act(kind: 'break' | 'place' | 'pick' | 'light', at: { x: number; y: number } | null): void;
   toggleFly(): void;
   changeView(): void;
+  library(): void;
+  /** Rapproche (> 1) ou éloigne (< 1) la vue. */
+  zoom(ratio: number): void;
   slot(n: number): void;
   slotBy(d: number): void;
   pause(): void;
@@ -48,6 +51,11 @@ export class Input {
       fast: this.keys.has('KeyR') || Math.hypot(this.stick.x, this.stick.z) > 0.97,
     };
   }
+  /** Zoom demandé au clavier : 1 pour se rapprocher, -1 pour s'éloigner. */
+  zoomKeys(): number {
+    const k = (...c: string[]) => (c.some(x => this.keys.has(x)) ? 1 : 0);
+    return this.active ? k('KeyT', 'NumpadAdd') - k('KeyG', 'NumpadSubtract') : 0;
+  }
   start(): void { this.active = true; if (!this.touch && !this.dragLook) void this.lock(); }
   stop(): void { this.active = false; this.release(); if (document.pointerLockElement) document.exitPointerLock(); }
 
@@ -77,7 +85,7 @@ export class Input {
 
   private keyboard(): void {
     // event.code désigne la position de la touche : ZQSD sur AZERTY, WASD sur QWERTY.
-    const row = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0', 'Minus', 'Equal'];
+    const row = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9'];
     addEventListener('keydown', e => {
       if (!this.active || e.ctrlKey || e.metaKey) return;
       if (e.code === 'Escape' || e.code === 'KeyP') { this.on.pause(); return; }
@@ -85,6 +93,7 @@ export class Input {
       if (e.repeat) return;
       this.keys.add(e.code);
       if (e.code === 'KeyE') this.on.act('light', this.dragLook ? this.cursor : null);
+      if (e.code === 'KeyB') { this.on.library(); return; }
       if (e.code === 'KeyV') this.on.changeView();
       if (e.code === 'KeyF') this.on.toggleFly();
       if (e.code === 'Space') { const t = performance.now(); if (t - this.lastSpace < 280) { this.on.toggleFly(); this.lastSpace = 0; } else this.lastSpace = t; }
@@ -110,7 +119,13 @@ export class Input {
       if (kind !== 'pick') { const t = setInterval(() => this.on.act(kind, null), REPEAT); this.timers.add(t); }
     });
     addEventListener('mouseup', () => { this.timers.forEach(clearInterval); this.timers.clear(); });
-    addEventListener('wheel', e => { if (this.active && e.deltaY) this.on.slotBy(Math.sign(e.deltaY)); }, { passive: true });
+    addEventListener('wheel', e => {
+      if (!this.active || !e.deltaY) return;
+      if (!e.ctrlKey) { this.on.slotBy(Math.sign(e.deltaY)); return; }
+      // Ctrl + molette, ou pincement sur un pavé tactile : zoom du jeu au lieu de celui de la page.
+      e.preventDefault();
+      this.on.zoom(Math.exp(-Math.max(-20, Math.min(20, e.deltaY * (e.deltaMode ? 8 : 1))) * 0.01));
+    }, { passive: false });
     // Mode de secours sans capture : glisser pour regarder, cliquer pour agir sous le curseur.
     let from: { x: number; y: number; moved: boolean } | null = null;
     this.canvas.addEventListener('pointerdown', e => {
@@ -128,14 +143,22 @@ export class Input {
     });
   }
 
-  /** Doigt sur la vue : glisser = regarder, toucher = poser, appui long = casser. */
+  /** Doigt sur la vue : glisser = regarder, toucher = poser, appui long = casser. Deux doigts : zoomer. */
   private touchView(): void {
     const c = this.canvas;
     addEventListener('pointerdown', e => { if (e.pointerType === 'touch' && !this.touch) { this.touch = true; document.body.classList.add('touch'); } }, true);
     let id = -1, x = 0, y = 0, moved = false, broke = false, hold = 0;
+    // Doigts posés sur la vue. Dès le deuxième, plus rien ne se pose ni ne se casse avant de les avoir tous levés.
+    const fingers = new Map<number, { x: number; y: number }>();
+    let gap = 0, pinching = false;
+    const spread = () => { const [a, b] = [...fingers.values()]; return Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)); };
     const end = () => { clearTimeout(hold); clearInterval(hold); id = -1; };
+    const lift = (e: PointerEvent) => { if (fingers.delete(e.pointerId)) { pinching = false; if (fingers.size >= 2) gap = spread(); } };
     c.addEventListener('pointerdown', e => {
-      if (e.pointerType === 'mouse' || !this.active || id !== -1) return;
+      if (e.pointerType === 'mouse' || !this.active) return;
+      this.stops.add(() => fingers.clear());
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (fingers.size > 1) { c.setPointerCapture(e.pointerId); end(); gap = spread(); pinching = false; return; }
       id = e.pointerId; x = e.clientX; y = e.clientY; moved = broke = false; c.setPointerCapture(id);
       this.stops.add(end);
       hold = setTimeout(() => {
@@ -144,6 +167,15 @@ export class Input {
       }, HOLD);
     });
     c.addEventListener('pointermove', e => {
+      const f = fingers.get(e.pointerId);
+      if (f) { f.x = e.clientX; f.y = e.clientY; }
+      if (f && fingers.size >= 2) {
+        const now = spread();
+        if (!pinching && Math.abs(now - gap) < SLOP) return;
+        if (pinching) this.on.zoom(now / gap);
+        pinching = true; gap = now;
+        return;
+      }
       if (e.pointerId !== id) return;
       const dx = e.clientX - x, dy = e.clientY - y;
       if (!moved && Math.hypot(dx, dy) < SLOP) return;
@@ -151,8 +183,8 @@ export class Input {
       moved = true; x = e.clientX; y = e.clientY;
       this.on.look(dx * 2.1, dy * 2.1);
     });
-    c.addEventListener('pointerup', e => { if (e.pointerId !== id) return; if (!moved && !broke && this.active) this.on.act('place', { x, y }); end(); });
-    c.addEventListener('pointercancel', e => { if (e.pointerId === id) end(); });
+    c.addEventListener('pointerup', e => { lift(e); if (e.pointerId !== id) return; if (!moved && !broke && this.active) this.on.act('place', { x, y }); end(); });
+    c.addEventListener('pointercancel', e => { lift(e); if (e.pointerId === id) end(); });
     // Safari iOS : empêche le zoom et le défilement pendant le jeu.
     document.addEventListener('gesturestart', e => e.preventDefault());
     document.addEventListener('touchmove', e => { if (this.active) e.preventDefault(); }, { passive: false });

@@ -1,4 +1,4 @@
-import { AIR, BEDROCK, BLOCKS, CASTS_SHADE, GLOWS, IS_RAIL, IS_SHAPED, IS_SOLID, RAIL, TRAIN, WAGON, WATER } from './blocks';
+import { AIR, BEDROCK, BLOCKS, CASTS_SHADE, GLOWS, IS_ITEM, IS_RAIL, IS_SHAPED, IS_SOLID, RAIL, WATER } from './blocks';
 import { DX, DZ } from './rails';
 import { aimParts, solidParts, type Part } from './shapes';
 import { CS, H, idx, Terrain } from './terrain';
@@ -38,7 +38,7 @@ export class World {
    */
   apply(edit: BlockEdit, origin: EditOrigin = 'local'): boolean {
     const { x, y, z, id } = edit;
-    if (y < 1 || y >= H || !BLOCKS[id] || id === TRAIN || id === WAGON) return false;
+    if (y < 1 || y >= H || !BLOCKS[id] || IS_ITEM[id]) return false;
     const before = this.get(x, y, z);
     if (before === id || before === BEDROCK) return false;
     const key = chunkKey(x >> 4, z >> 4), i = idx(mod(x), y, mod(z));

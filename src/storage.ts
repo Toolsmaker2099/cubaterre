@@ -1,7 +1,9 @@
 import type { SavedCar } from './trains';
 import { chunkKey } from './world';
 
-export interface SavedPlayer { x: number; y: number; z: number; yaw: number; pitch: number; flying: boolean; slot: number }
+export interface SavedPlayer { x: number; y: number; z: number; yaw: number; pitch: number; flying: boolean; slot: number;
+  /** Blocs de la barre. Absent avant la 0.7 : `slot` désigne alors une case de OLD_BAR. */
+  bar?: number[] }
 /** Fiche d'un monde. Les blocs modifiés sont rangés à part, morceau par morceau. */
 export interface WorldRow {
   id: string; name: string; seed: number; player: SavedPlayer | null; trains: SavedCar[][];
@@ -160,10 +162,10 @@ export class Store {
   }
 }
 
-export interface Prefs { distance: number | null; sensitivity: number; time: 'jour' | 'soir' | 'nuit'; sound: boolean; eyes: 'yeux' | 'dos' | 'face' }
+export interface Prefs { distance: number | null; sensitivity: number; time: 'jour' | 'soir' | 'nuit'; sound: boolean; eyes: 'yeux' | 'dos' | 'face'; zoom: number }
 const PREFS = 'cubaterre.reglages';
 export function loadPrefs(): Prefs {
-  const base: Prefs = { distance: null, sensitivity: 1, time: 'jour', sound: true, eyes: 'dos' };
+  const base: Prefs = { distance: null, sensitivity: 1, time: 'jour', sound: true, eyes: 'dos', zoom: 1 };
   try { return { ...base, ...JSON.parse(localStorage.getItem(PREFS) ?? '{}') }; } catch { return base; }
 }
 export function savePrefs(p: Prefs): void { try { localStorage.setItem(PREFS, JSON.stringify(p)); } catch { /* réglages non conservés */ } }

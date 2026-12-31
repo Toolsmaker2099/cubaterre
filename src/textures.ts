@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BLOCKS, LAYERS, RAIL, T } from './blocks';
+import { BLOCKS, HUES, LAYERS, RAIL, T } from './blocks';
 import { rng } from './noise';
 import { itemParts } from './shapes';
 
@@ -168,6 +168,26 @@ function build(): void {
   paint(T.railStraight, (x, y) => track(x, y, x + 0.5, y / 8));
   paint(T.railCurve, (x, y) => track(x, y, Math.hypot(x + 0.5, y + 0.5), (Math.atan2(y + 0.5, x + 0.5) / (Math.PI / 2)) * 3));
   paint(T.railMetal, (x, y) => mix([168, 178, 194], [208, 216, 226], step(n8(x, y), 3)));
+  HUES.forEach(({ color }, i) => {
+    const base: RGB = [color >> 16, (color >> 8) & 255, color & 255];
+    // Un peu de gris dans le noir, pour que le relief reste visible.
+    const lit = (k: number): RGB => (k > 1 ? mix(base, [255, 255, 255], (k - 1) * 1.1) : mul(base, k));
+    // Laine : grosses mailles tricotées, en V.
+    paint(T.wool + i, (x, y) => {
+      const u = (x % 8) - 3.5, v = (((y - Math.abs(u) * 1.1) % 8) + 8) % 8, side = Math.abs(u);
+      const k = side > 3 ? 0.8 : side < 1 ? 0.86 : v < 1.2 ? 0.83 : v > 3 && v < 6 ? 1.08 : 1;
+      return lit(k + (n16(x, y) - 0.5) * 0.1);
+    });
+    // Béton : presque uni, pour de grands murs sans motif visible.
+    paint(T.concrete + i, (x, y) => lit(1 + (step(n8(x, y) * 0.4 + n4(x, y) * 0.6, 4) - 0.5) * 0.05));
+    // Verre : cadre plus dense, reflet en biais, centre transparent.
+    paint(T.stained + i, (x, y) => {
+      const e = Math.min(x, y, S - 1 - x, S - 1 - y), s = x - y;
+      if (e < 2) return [...lit(e ? 1.16 : 0.92), 225];
+      const shine = (s > -3 && s < 0 && x > 6 && x < 22) || (s === 4 && x > 12 && x < 24);
+      return shine ? [...lit(1.45), 170] : [...lit(1.04), 118];
+    });
+  });
   paint(T.bedrock, (x, y) => mix([40, 34, 50], [84, 74, 92], step(n8(x, y), 4)));
 }
 build();
