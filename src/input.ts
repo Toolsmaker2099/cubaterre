@@ -9,6 +9,7 @@ export interface Actions {
   steer(side: -1 | 1): void;
   changeView(): void;
   library(): void;
+  map(): void;
   /** Annule le dernier coup, ou rétablit le dernier coup annulé. */
   undo(): void;
   redo(): void;
@@ -106,6 +107,8 @@ export class Input {
       if (e.repeat) return;
       this.keys.add(e.code);
       if (e.code === 'KeyE') this.on.act('light', this.dragLook ? this.cursor : null);
+      // La lettre compte, pas la position : M n'est pas au même endroit en AZERTY et en QWERTY.
+      if (e.key.toLowerCase() === 'm') { e.stopImmediatePropagation(); this.on.map(); return; }
       if (e.code === 'KeyB') { this.on.library(); return; }
       if (e.code === 'KeyA' || e.code === 'ArrowLeft') this.on.steer(-1);
       if (e.code === 'KeyD' || e.code === 'ArrowRight') this.on.steer(1);
@@ -250,6 +253,7 @@ export class Input {
     $('b-fire').addEventListener('click', () => this.on.act('light', null));
     $('b-fly').addEventListener('click', () => { if (this.active) this.on.toggleFly(); });
     $('b-view').addEventListener('click', () => { if (this.active) this.on.changeView(); });
+    $('b-map').addEventListener('click', () => { if (this.active) this.on.map(); });
     $('b-pause').addEventListener('click', () => this.on.pause());
   }
 }

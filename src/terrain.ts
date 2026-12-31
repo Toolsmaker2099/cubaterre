@@ -113,22 +113,29 @@ export class Terrain {
         }
         for (let y = h + 1; y <= SEA; y++) d[idx(x, y, z)] = WATER;
       }
-      if (h > SEA + 1 && this.kind !== 'plat' && (top === GRASS || (top === SNOW && h < 64))) this.tree(d, x, h, z, wx, wz, top === SNOW);
+      if (this.wooded(h, top)) this.tree(d, x, h, z, wx, wz, top === SNOW);
     }
     return d;
   }
 
+  /** Des arbres peuvent-ils pousser sur ce sol ? */
+  wooded(h: number, top: number): boolean { return h > SEA + 1 && this.kind !== 'plat' && (top === GRASS || (top === SNOW && h < 64)); }
+  /** Part des colonnes qui portent un arbre à cet endroit. */
+  density(wx: number, wz: number): number {
+    return this.kind === 'desert' || this.kind === 'iles' ? 0.03 : this.c.n2(wx / 40 - 8, wz / 40 + 3) > 0.12 ? 0.022 : 0.004;
+  }
+  /** Un arbre pousse-t-il dans cette colonne, si le sol s'y prête ? */
+  sprouts(wx: number, wz: number): boolean { const k = hash2(this.seed, wx, wz); return k <= 0.03 && k <= this.density(wx, wz); }
+  trunk(wx: number, wz: number, conifer: boolean): number { return (conifer ? 7 : 4) + Math.floor(hash2(this.seed + 7, wx, wz) * 3); }
+
   private tree(d: Uint16Array, x: number, h: number, z: number, wx: number, wz: number, conifer: boolean): void {
-    const grove = this.c.n2(wx / 40 - 8, wz / 40 + 3);
-    const many = this.kind === 'desert' || this.kind === 'iles' ? 0.03 : grove > 0.12 ? 0.022 : 0.004;
-    if (hash2(this.seed, wx, wz) > many) return;
-    const r = hash2(this.seed + 7, wx, wz);
+    if (!this.sprouts(wx, wz)) return;
     const put = (px: number, y: number, pz: number, b: number) => {
       if (px < 0 || pz < 0 || px >= CS || pz >= CS || y >= H) return;
       const i = idx(px, y, pz);
       if (d[i] === AIR || (b === LOG && d[i] === LEAVES)) d[i] = b;
     };
-    const trunk = conifer ? 7 + Math.floor(r * 3) : 4 + Math.floor(r * 3);
+    const trunk = this.trunk(wx, wz, conifer);
     if (conifer) {
       for (let y = 2; y <= trunk + 1; y++) {
         const w = y > trunk ? 0 : y >= trunk - 1 ? 1 : (trunk - y) % 2 === 0 ? 2 : 1;

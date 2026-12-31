@@ -7,6 +7,7 @@ import { Fluid } from './fluid';
 import { Hotbar } from './hotbar';
 import { Input, type Actions } from './input';
 import { bedPair, flip, flueTop, isBed, isFire, isLit, isSign, planObject, touchLight, watchObjects } from './objects';
+import { WorldMap } from './map';
 import { EYE, Player } from './player';
 import { keepStorage, setupPwa } from './pwa';
 import { flipped, isSwitch, placeJunction, placeRail, watchRails } from './rails';
@@ -381,6 +382,7 @@ async function boot(): Promise<void> {
     },
     zoom: k => { if (playing) zoomBy(k); },
     library: () => hotbar.toggle(true),
+    map: () => { if (!playing || asleep || writer.open || hotbar.open) return; $('toast').classList.remove('show'); view.stream(player.x, player.z, 30); map.show(world); },
     undo: () => travel(true),
     redo: () => travel(false),
     slot: n => hotbar.select(n),
@@ -388,6 +390,8 @@ async function boot(): Promise<void> {
     pause: () => pause(),
     dragMode: () => toast('Glisse la souris pour regarder. Clique sur un bloc pour casser, clic droit pour poser.'),
   });
+  /** La carte met le monde en pause : rien ne bouge derrière elle. */
+  const map = new WorldMap(view, player, open => { if (open) input.stop(); else if (playing) input.start(); });
   player.autoJump = input.touch;
   document.body.classList.toggle('touch', input.touch);
 
@@ -438,7 +442,7 @@ async function boot(): Promise<void> {
   const refreshMenu = () => { play.textContent = hasGame ? 'Reprendre' : 'Jouer'; };
   function pause(): void {
     if (!playing) return;
-    playing = false; writer.close(true); hotbar.toggle(false); if (asleep) wake(); input.stop(); document.body.classList.remove('playing'); refreshMenu();
+    playing = false; map.close(); writer.close(true); hotbar.toggle(false); if (asleep) wake(); input.stop(); document.body.classList.remove('playing'); refreshMenu();
     void save().then(() => { void worlds.refresh(); cloud.push(); });
   }
   play.addEventListener('click', () => {
@@ -515,6 +519,7 @@ async function boot(): Promise<void> {
     const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
     // L'écran « Mon personnage » cache tout le monde : inutile de le dessiner derrière.
     if (ready && character.open) return;
+    if (map.open) { map.frame(dt); return; }
     view.stream(player.x, player.z, ready ? (input.touch ? 5 : 7) : 24, tnt.busy);
     if (!ready) {
       const p = view.progress(player.x, player.z);
@@ -572,6 +577,6 @@ async function boot(): Promise<void> {
     view.render(dt, playing && player.submerged(eye.y, eye.x, eye.z));
   };
   requestAnimationFrame(frame);
-  Object.assign(window, { cubaterre: { hotbar, get fluid() { return fluid; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0) => placeRail(world, x, y, z, yaw), player, view, input, writer, setTime, get asleep() { return asleep; }, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
+  Object.assign(window, { cubaterre: { hotbar, map, get fluid() { return fluid; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0) => placeRail(world, x, y, z, yaw), player, view, input, writer, setTime, get asleep() { return asleep; }, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
 }
 void boot();

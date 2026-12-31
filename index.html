@@ -30,6 +30,7 @@
   <div id="toast" role="status"></div>
   <button id="b-pause" type="button" aria-label="Pause"><svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor"><path d="M3 2h4v14H3zM11 2h4v14h-4z"/></svg></button>
   <button id="b-view" type="button" aria-label="Changer de vue"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="7" r="4.5"/><path d="M4 21c0-5 3.5-8 8-8s8 3 8 8z"/></svg></button>
+  <button id="b-map" type="button" aria-label="Carte du monde"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 6l6-2.5 6 2.5 6-2.5v14.5l-6 2.5-6-2.5-6 2.5zM9 3.5V18M15 6v14.5"/></svg></button>
   <div id="ways" role="group" aria-label="Aiguillage devant le train" hidden>
     <button id="b-left" type="button"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path/></svg><span></span></button>
     <button id="b-right" type="button"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path/></svg><span></span></button>
@@ -48,6 +49,13 @@
     <button id="b-place" type="button">Poser</button>
   </div>
 </div>
+<section id="map" aria-label="Carte du monde" hidden>
+  <div id="map-me">Toi</div>
+  <button id="map-north" type="button" aria-label="Mettre le nord en haut"><span id="map-needle"><b>N</b><i></i></span></button>
+  <button id="map-close" type="button" aria-label="Fermer la carte"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+  <div id="map-zoom"><button id="map-in" type="button" aria-label="Zoomer"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><button id="map-out" type="button" aria-label="Dézoomer"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button></div>
+  <button id="map-find" type="button">Revenir sur moi</button>
+</section>
 <main id="menu"><div class="in">
   <section>
     <h1>Cubaterre</h1>
@@ -77,6 +85,7 @@
       <dt>Ctrl + Z</dt><dd>annuler les derniers coups, un par un (Ctrl + Y pour rétablir)</dd>
       <dt>B</dt><dd>ouvrir la bibliothèque de blocs</dd>
       <dt>T et G</dt><dd>zoomer et dézoomer (ou Ctrl + molette)</dd>
+      <dt>M</dt><dd>ouvrir la carte : glisser pour tourner, clic droit pour se déplacer, molette pour zoomer</dd>
       <dt>V</dt><dd>changer de vue (dos, face, yeux)</dd>
       <dt>E</dt><dd>allumer ou éteindre, ouvrir, dormir, monter dans un train ou en descendre</dd>
       <dt>En train</dt><dd>Z avancer, S freiner et reculer, Q et D choisir la voie à un aiguillage</dd>
@@ -92,6 +101,7 @@
       <dt>Flèches</dt><dd>annuler ou rétablir les derniers coups, un par un ; garder le doigt appuyé pour aller plus vite</dd>
       <dt>Bouton Blocs</dt><dd>choisir les blocs de la barre</dd>
       <dt>Bouton visage</dt><dd>changer de vue (dos, face, yeux)</dd>
+      <dt>Bouton carte</dt><dd>voir le monde en relief : un doigt pour tourner, deux doigts pour zoomer et se déplacer</dd>
       <dt>Bouton jaune</dt><dd>vise une lampe, un lit, un explosif ou un train pour le voir</dd>
       <dt>En train</dt><dd>joystick en haut pour avancer, en bas pour freiner et reculer</dd>
       <dt>Aiguillage</dt><dd>le toucher pour changer de voie, ou choisir avec les deux boutons qui s'affichent en approchant</dd>
