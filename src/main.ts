@@ -1,15 +1,17 @@
 import './fonts.css';
 import './style.css';
 import * as THREE from 'three';
-import { AIR, BEDROCK, BLOCKS, DOOR, GATE, IS_FREE, IS_RAIL, itemOf, LADDER, RAIL, TNT, TRAIN, TRAPDOOR, WAGON, WATER } from './blocks';
+import { AIR, BED, BEDROCK, BEDS, BLOCKS, BRAZIER, CAMPFIRE, CANDLE, DOOR, FLUE, GATE, HEARTH, IS_FREE, IS_RAIL, itemOf, LADDER, POST, RAIL, SIGN, SWITCH, TABLE_LAMP, TNT, TORCH, TRAIN, TRAPDOOR, WAGON, WATER } from './blocks';
 import { Fluid } from './fluid';
 import { Hotbar } from './hotbar';
 import { Input } from './input';
+import { bedPair, flip, flueTop, isBed, isFire, isLit, isSign, planObject, touchLight, watchObjects } from './objects';
 import { EYE, Player } from './player';
 import { keepStorage, setupPwa } from './pwa';
 import { placeRail, watchRails } from './rails';
 import { canOpen, isOpen, plan, solidParts, toggle, watchShapes, type Placed } from './shapes';
-import { boom, chuff, sound, thud, unlockSound, whistle } from './sound';
+import { boom, chuff, click, crackle, lullaby, sound, thud, unlockSound, whistle } from './sound';
+import { SignEditor } from './signeditor';
 import { CharacterScreen } from './character';
 import { Cloud } from './cloud';
 import { loadPrefs, local, savePrefs, Store, toEdits, type SavedPlayer } from './storage';
@@ -59,7 +61,7 @@ async function boot(): Promise<void> {
     dirty.clear(); trainsEdited = false; w.stored = true; lastSaved = sig;
     const rows = keys.map(k => ({ cx: Math.floor(k / 65536) - 32768, cz: (k % 65536) - 32768, edits: world.edits.get(k)! }));
     try {
-      await store.save(w, create, edited, snapshot(), trains.save(), rows);
+      await store.save(w, create, edited, snapshot(), trains.save(), world.saveSigns(), rows);
       if (create) { local.set('monde', w.id); void worlds.refresh(); }
       if (edited) cloud.touch();
     } catch (e) {
@@ -92,12 +94,15 @@ async function boot(): Promise<void> {
     }
     Object.assign(player, { x: 0.5, y: H, z: 0.5, vx: 0, vy: 0, vz: 0 });
   };
+  /** Le joueur dort : temps écoulé, et place du personnage couché (pieds, direction de la tête). */
+  let asleep: { t: number; x: number; y: number; z: number; d: number } | null = null;
   let fluid!: Fluid, tnt!: Explosives, trains!: Trains, shake = 0;
   /** Voiture dans laquelle le joueur est monté, et rotation de la voie que la vue doit encore suivre. */
   let ride: Car | null = null, rideYaw = 0, turnLeft = 0, puffAt = 0;
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const enter = (w: World) => {
-    world = w; player.world = w; view.setWorld(w); watch(w); fluid = new Fluid(w); watchRails(w); watchShapes(w); ride = null;
+    world = w; player.world = w; view.setWorld(w); watch(w); fluid = new Fluid(w); watchRails(w); watchShapes(w); watchObjects(w); ride = null; asleep = null;
+    w.onWrite(() => { hasEdit(); view.signs.refresh(); });
     trains = new Trains(w, {
       lost: (at, kind) => { view.burst(at.x - 0.5, at.y, at.z - 0.5, BLOCKS[kind].color); thud('break'); },
       coupled: () => thud('place'), bump: v => { if (v > 4) thud('break'); },
@@ -110,7 +115,7 @@ async function boot(): Promise<void> {
   };
   const settle = (o: Opened | null) => {
     enter(world);
-    if (o) trains.load(o.row.trains);
+    if (o) { trains.load(o.row.trains); world.loadSigns(o.row.signs); }
     if (o?.row.player) { const { slot: _s, bar: _b, ...p } = o.row.player; Object.assign(player, { vx: 0, vy: 0, vz: 0 }, p); } else spawn();
   };
   settle(saved);
@@ -190,6 +195,46 @@ async function boot(): Promise<void> {
     if (next.some(touches) && !player.makeRoom()) { applyAll(before); toast('Il n\'y a pas la place : recule un peu.'); return; }
     thud('place');
   };
+  const editSign = (x: number, y: number, z: number) => {
+    const w = world;
+    writer.edit(w.signs.get(`${x},${y},${z}`)?.[3] ?? '', text => { if (world === w) { w.write(x, y, z, text); thud('place'); } });
+  };
+  const SLEEP = 3.2, curtain = $('sleep');
+  const lieDown = (x: number, y: number, z: number) => {
+    if (prefs.time === 'jour') { toast('Il fait déjà jour. Reviens dormir le soir ou la nuit.'); return; }
+    const other = bedPair(world, x, y, z);
+    if (!other) return;
+    const s = world.get(x, y, z) - BED, foot = s & 4 ? other : { x, z };
+    asleep = { t: 0, x: foot.x, y, z: foot.z, d: s & 3 };
+    document.body.classList.add('asleep'); lullaby();
+  };
+  const wake = () => { asleep = null; curtain.style.opacity = '0'; document.body.classList.remove('asleep'); };
+  /** On s'endort, l'écran s'assombrit, le jour se lève, puis on se réveille. */
+  const sleepOn = (dt: number) => {
+    if (!asleep) return;
+    const before = asleep.t; asleep.t += dt;
+    if (before < SLEEP / 2 && asleep.t >= SLEEP / 2) { setTime('jour'); savePrefs(prefs); }
+    curtain.style.opacity = String(Math.max(0, Math.min(1, 1.6 - Math.abs(asleep.t - SLEEP / 2) * 1.4)));
+    if (asleep.t >= SLEEP) { wake(); toast('Bonjour ! Le soleil est levé.'); }
+  };
+  /** Fumée et crépitement des feux allumés autour du joueur. */
+  let fireWait = 0;
+  const tendFires = (dt: number) => {
+    fireWait -= dt;
+    if (fireWait > 0) return;
+    fireWait = 0.15;
+    const cx = Math.floor(player.x) >> 4, cz = Math.floor(player.z) >> 4, fires: { x: number; y: number; z: number; id: number; d: number }[] = [];
+    for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) for (const [x, y, z, , , id] of world.chunks.get(chunkKey(cx + i, cz + j))?.lamps ?? [])
+      if (isFire(id)) fires.push({ x, y, z, id, d: Math.hypot(x - player.x, y - player.y - 1, z - player.z) });
+    fires.sort((a, b) => a.d - b.d);
+    if (fires.length && fires[0].d < 14 && Math.random() < 0.28) crackle(fires[0].d);
+    // Au plus douze feux fument à la fois : le nombre de particules reste limité.
+    for (const f of fires.slice(0, 12)) {
+      if (Math.random() > (f.id === BRAZIER ? 0.12 : 0.26)) continue;
+      const open = f.id === CAMPFIRE || f.id === BRAZIER, top = open ? f.y + 0.8 : flueTop(world, Math.floor(f.x), Math.floor(f.y), Math.floor(f.z));
+      if (top !== null) view.smoke(f.x, top, f.z);
+    }
+  };
   /** Zoom visé : gardé d'une partie à l'autre en vue extérieure, remis à 1 dans les yeux. `zoom` le rejoint en douceur. */
   let scope = 1, zoom = prefs.zoom, zoomTimer = 0;
   const zoomGoal = () => (prefs.eyes === 'yeux' ? scope : prefs.zoom);
@@ -209,7 +254,7 @@ async function boot(): Promise<void> {
       player.yaw -= dx * k; player.pitch = Math.max(-1.55, Math.min(1.55, player.pitch - dy * k));
     },
     act(kind, at) {
-      if (!playing) return;
+      if (!playing || asleep) return;
       placeCamera(); if (kind !== 'pick') view.avatar.swing();
       if (kind === 'place') {
         const now = performance.now(), again = now - lastPlace < 350;
@@ -230,6 +275,11 @@ async function boot(): Promise<void> {
       if (!hit) return;
       if (hit.id === TNT && (kind === 'light' || (kind === 'place' && held !== TNT))) { tnt.light(hit.x, hit.y, hit.z); thud('place'); return; }
       if ((kind === 'light' || kind === 'place') && canOpen(hit.id)) { spent = true; useDoor(hit.x, hit.y, hit.z); return; }
+      if (kind === 'light' || kind === 'place') {
+        if (isBed(hit.id)) { spent = true; lieDown(hit.x, hit.y, hit.z); return; }
+        if (isSign(hit.id)) { spent = true; editSign(hit.x, hit.y, hit.z); return; }
+        if (kind === 'light' ? SWITCH[hit.id] : touchLight(hit, held)) { spent = true; if (applyAll(flip(world, hit.x, hit.y, hit.z))) click(!isLit(hit.id)); return; }
+      }
       if (kind === 'light') return;
       if (kind === 'pick') { hotbar.take(IS_RAIL[hit.id] ? RAIL : itemOf(hit.id)); return; }
       if (kind === 'break') {
@@ -254,14 +304,16 @@ async function boot(): Promise<void> {
         return;
       }
       if (held === WATER) { if (IS_FREE[world.get(x, y, z)] && world.apply({ x, y, z, id: held })) thud('place'); return; }
-      const list = plan(world, held, hit, player.yaw, (a, b, c) => b < H && IS_FREE[world.get(a, b, c)] === 1);
+      const free = (a: number, b: number, c: number) => b < H && IS_FREE[world.get(a, b, c)] === 1;
+      const list = planObject(world, held, hit, player.yaw, free) ?? plan(world, held, hit, player.yaw, free);
       if (typeof list === 'string') { toast(list); return; }
       if (list.some(touches) || !applyAll(list)) return;
       thud('place');
       // Garder le doigt appuyé ne doit pas ouvrir la porte qu'on vient de poser.
-      if (canOpen(held)) spent = true;
+      if (canOpen(held) || SWITCH[held] || isBed(held)) spent = true;
+      if (isSign(held)) { spent = true; editSign(list[0].x, list[0].y, list[0].z); }
     },
-    toggleFly() { leave(); player.flying = !player.flying; if (player.flying) player.vy = 3; },
+    toggleFly() { if (asleep) return; leave(); player.flying = !player.flying; if (player.flying) player.vy = 3; },
     changeView() {
       const next: Record<Eyes, Eyes> = { dos: 'face', face: 'yeux', yeux: 'dos' };
       setEyes(next[prefs.eyes]); savePrefs(prefs); scope = 1; zoom = zoomGoal();
@@ -290,6 +342,15 @@ async function boot(): Promise<void> {
   const open = () => (input.touch ? 'Touche-la pour l\'ouvrir ou la fermer.' : 'Clic droit ou E pour ouvrir et fermer.');
   Object.assign(tips, { [DOOR]: open, [TRAPDOOR]: open, [GATE]: () => open().replace('Touche-la', 'Touche-le').replace('l\'ouvrir ou la fermer', 'l\'ouvrir ou le fermer'),
     [LADDER]: () => 'Pose l\'échelle contre un mur, puis avance vers le mur pour grimper.' });
+  const lamp = (it: string) => () => (input.touch ? `Touche-${it} pour l'allumer ou l'éteindre.` : 'Clic droit ou E pour allumer et éteindre.');
+  Object.assign(tips, {
+    [TORCH]: lamp('la'), [TABLE_LAMP]: lamp('la'), [POST]: lamp('le'), [CAMPFIRE]: lamp('le'), [BRAZIER]: lamp('le'),
+    [CANDLE]: () => 'Pose une bougie sur une autre pour en mettre jusqu\'à quatre au même endroit.',
+    [HEARTH]: () => 'Pose plusieurs cheminées côte à côte pour l\'agrandir. Touche l\'ouverture pour allumer ou éteindre.',
+    [FLUE]: () => 'Empile les conduits sur une cheminée allumée : la fumée sort en haut.',
+    [SIGN]: () => 'Pose le panneau, puis écris ton texte. Touche-le pour le changer.',
+  });
+  BEDS.forEach((_, i) => { tips[BED + 8 * i] = () => 'Couche-toi dans le lit le soir ou la nuit pour passer au matin.'; });
   /** Explique une seule fois par partie les blocs qui ont un usage particulier. */
   const explain = (id: number) => {
     if (!playing || hotbar.open || told.has(id) || !(id in tips)) return;
@@ -300,9 +361,10 @@ async function boot(): Promise<void> {
     chosen: id => { view.hold(id); explain(id); },
     /** Le jeu continue derrière la bibliothèque, mais ne reçoit plus les commandes. */
     opened: open => { if (open) { input.stop(); local.set('blocs-vus', '1'); $('toast').classList.remove('show'); } else if (playing) { input.start(); explain(hotbar.held); } },
-    allowed: () => playing,
+    allowed: () => playing && !writer.open && !asleep,
   });
   hotbar.load(saved?.row.player);
+  const writer = new SignEditor(open => { if (open) { hotbar.toggle(false); input.stop(); $('toast').classList.remove('show'); } else if (playing) input.start(); });
 
   // ---- Menu ----
   function toast(t: string): void { const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => e.classList.remove('show'), 1800 + t.length * 38); }
@@ -310,7 +372,7 @@ async function boot(): Promise<void> {
   const refreshMenu = () => { play.textContent = hasGame ? 'Reprendre' : 'Jouer'; };
   function pause(): void {
     if (!playing) return;
-    playing = false; hotbar.toggle(false); input.stop(); document.body.classList.remove('playing'); refreshMenu();
+    playing = false; writer.close(true); hotbar.toggle(false); if (asleep) wake(); input.stop(); document.body.classList.remove('playing'); refreshMenu();
     void save().then(() => { void worlds.refresh(); cloud.push(); });
   }
   play.addEventListener('click', () => {
@@ -379,6 +441,7 @@ async function boot(): Promise<void> {
   addEventListener('resize', resize); resize();
   let last = performance.now(), slow = { t: 0, n: 0 }, drift = 0;
   let useShown = '';
+  const useOf = (id: number) => (canOpen(id) ? (isOpen(id) ? 'Fermer' : 'Ouvrir') : isBed(id) ? 'Dormir' : isSign(id) ? 'Écrire' : SWITCH[id] ? (isLit(id) ? 'Éteindre' : 'Allumer') : '');
   const frame = (now: number) => {
     requestAnimationFrame(frame);
     const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
@@ -393,7 +456,8 @@ async function boot(): Promise<void> {
       play.disabled = !ready;
     }
     if (playing) {
-      const go = input.intent();
+      const go = asleep ? { x: 0, z: 0, up: false, down: false, fast: false } : input.intent();
+      sleepOn(dt); tendFires(dt);
       if (ride && (go.up || go.down || !trains.has(ride))) leave();
       trains.update(dt, ride, -go.z, go.fast);
       if (ride) followRide(dt); else { player.update(dt, go); puffAt += dt * 4; }
@@ -403,7 +467,7 @@ async function boot(): Promise<void> {
       steam(); fluid.update(dt); tnt.update(dt); placeCamera();
       shake = Math.max(0, shake - dt * 2);
       if (shake) { view.camera.rotation.x += Math.sin(now / 17) * shake * 0.03; view.camera.rotation.z = Math.sin(now / 23) * shake * 0.03; }
-      target = input.dragLook && !input.touch ? { block: null, car: null } : aim(null, hotbar.held === WATER);
+      target = asleep || writer.open || (input.dragLook && !input.touch) ? { block: null, car: null } : aim(null, hotbar.held === WATER);
       drift = 0;
       if (raw < 0.5) { slow.t += raw; slow.n++; }
       if (slow.t > 4) {
@@ -419,17 +483,19 @@ async function boot(): Promise<void> {
       if (!hasGame) { view.camera.position.set(player.x, player.y + EYE + 9, player.z); view.camera.rotation.set(-0.2, player.yaw + drift * 0.03, 0); }
     }
     view.highlight(target.block, target.car && trains.pose(target.car)); view.trains.sync(trains); view.showCharges(tnt.charges);
-    const use = ride ? 'Descendre' : target.car ? 'Monter à bord' : target.block?.id === TNT ? 'Allumer' : target.block && canOpen(target.block.id) ? (isOpen(target.block.id) ? 'Fermer' : 'Ouvrir') : '';
-    if (use !== useShown) {
-      useShown = use; $('b-fire').textContent = use; $('hint').textContent = use === 'Allumer' ? 'E : allumer la mèche' : use === 'Ouvrir' ? 'E : ouvrir' : use === 'Fermer' ? 'E : fermer' : 'E : monter à bord';
+    const use = ride ? 'Descendre' : target.car ? 'Monter à bord' : target.block?.id === TNT ? 'Allumer' : target.block ? useOf(target.block.id) : '';
+    const say = use === 'Allumer' && target.block?.id === TNT ? 'allumer la mèche' : use.toLowerCase();
+    if (use + say !== useShown) {
+      useShown = use + say; $('b-fire').textContent = use; $('hint').textContent = 'E : ' + say;
       document.body.classList.toggle('can-use', !!use); document.body.classList.toggle('riding', use === 'Descendre');
     }
     document.body.classList.toggle('flying', player.flying);
-    view.animate(playing ? dt : 0, shown(), !!ride);
+    view.animate(playing ? dt : 0, asleep ? { ...shown(), yaw: 0, pitch: 0, vx: 0, vy: 0, vz: 0, grounded: true, flying: false } : shown(), !!ride || !!asleep, asleep);
+    view.signs.update(dt, world, player.x, player.y, player.z);
     const eye = view.camera.position;
     view.render(dt, playing && player.submerged(eye.y, eye.x, eye.z));
   };
   requestAnimationFrame(frame);
-  Object.assign(window, { cubaterre: { hotbar, get fluid() { return fluid; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0) => placeRail(world, x, y, z, yaw), player, view, input, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
+  Object.assign(window, { cubaterre: { hotbar, get fluid() { return fluid; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0) => placeRail(world, x, y, z, yaw), player, view, input, writer, setTime, get asleep() { return asleep; }, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
 }
 void boot();

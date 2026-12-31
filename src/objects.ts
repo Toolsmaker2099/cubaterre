@@ -42,8 +42,8 @@ register(CAMPFIRE, fixed([...LOGS, lit(box(6, 0, 6, 10, 2, 10, T.ember)), ...fla
 register(CAMPFIRE + 1, fixed([...LOGS, box(6, 0, 6, 10, 2, 10, T.ash)], [box(1, 0, 1, 15, 6, 15)], [box(1, 0, 1, 15, 6, 15)]));
 const BOWL = [...[2, 12].flatMap(x => [2, 12].map(z => box(x, 0, z, x + 2, 8, z + 2))), box(3, 6, 3, 13, 8, 13),
   box(1, 8, 1, 15, 12, 3), box(1, 8, 13, 15, 12, 15), box(1, 8, 3, 3, 12, 13), box(13, 8, 3, 15, 12, 13)];
-register(BRAZIER, fixed([...BOWL, lit(box(3, 8, 3, 13, 11, 13, T.ember)), ...flame(8, 11, 8, 11, 12), ...flame(5.5, 11, 6, 5, 7)], [box(1, 0, 1, 15, 12, 15)]));
-register(BRAZIER + 1, fixed([...BOWL, box(3, 8, 3, 13, 11, 13, T.ash)], [box(1, 0, 1, 15, 12, 15)]));
+register(BRAZIER, fixed([...BOWL, lit(box(3, 8, 3, 13, 11, 13, T.ember)), ...flame(8, 11, 8, 11, 12), ...flame(5.5, 11, 6, 5, 7)], [box(1, 0, 1, 15, 12, 15)], [box(1, 0, 1, 15, 14, 15)]));
+register(BRAZIER + 1, fixed([...BOWL, box(3, 8, 3, 13, 11, 13, T.ash)], [box(1, 0, 1, 15, 12, 15)], [box(1, 0, 1, 15, 14, 15)]));
 
 // ---- Cheminée, ouverte vers d. Deux cheminées voisines tournées pareil n'en font qu'une. ----
 /** Direction du monde qui correspond au +z d'une forme tournée vers d. */

@@ -36,7 +36,7 @@ export class Input {
   constructor(private canvas: HTMLCanvasElement, private on: Actions) {
     this.keyboard(); this.mouse(); this.touchView(); this.joystick(); this.buttons();
     // Dans un champ du menu, l'appui long doit pouvoir proposer « Coller ».
-    addEventListener('contextmenu', e => { if (!(e.target instanceof Element && e.target.closest('input, .code'))) e.preventDefault(); });
+    addEventListener('contextmenu', e => { if (!(e.target instanceof Element && e.target.closest('input, textarea, .code'))) e.preventDefault(); });
     addEventListener('blur', () => this.release());
   }
 

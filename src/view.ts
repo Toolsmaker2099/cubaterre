@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Avatar, type Pose } from './avatar';
 import { BLOCKS, GLOWS, IS_RAIL, IS_SHAPED, RAIL, TINTS, TNT, type Pass } from './blocks';
 import { lampAt, meshChunk, UV } from './mesher';
+import { isSign } from './objects';
 import { aimParts, isFlat, itemParts, type Part } from './shapes';
 import { CS } from './terrain';
 import { isSlope } from './rails';
@@ -187,6 +188,7 @@ export class WorldView {
     this.urgent.clear(); this.trains.clear(); this.signs.clear();
     this.world = w; this.idle = false;
     w.onEdit((e, before) => {
+      if (isSign(e.id) || isSign(before)) this.signs.refresh();
       const cx = e.x >> 4, cz = e.z >> 4, lamp = GLOWS[e.id] || GLOWS[before], lx = e.x & 15, lz = e.z & 15;
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
         const touches = (dx === 0 || lx === (dx < 0 ? 0 : 15)) && (dz === 0 || lz === (dz < 0 ? 0 : 15));
@@ -313,8 +315,8 @@ export class WorldView {
   /** Fumée d'un feu ou d'un conduit : elle monte lentement et se disperse. */
   smoke(x: number, y: number, z: number): void {
     const { m, p } = this.bits, k = this.bits.next = (this.bits.next + 1) % p.length;
-    p[k] = { x: x + (Math.random() - 0.5) * 0.3, y, z: z + (Math.random() - 0.5) * 0.3, vx: 0.15 + (Math.random() - 0.5) * 0.25, vy: 0.75 + Math.random() * 0.35, vz: (Math.random() - 0.5) * 0.25, life: 2 + Math.random(), size: 1.1 + Math.random(), g: -0.05 };
-    m.setColorAt(k, C([0x8b888c, 0xa9a6a8, 0x767379][Math.floor(Math.random() * 3)]).multiply(TIMES[this.time].light));
+    p[k] = { x: x + (Math.random() - 0.5) * 0.3, y, z: z + (Math.random() - 0.5) * 0.3, vx: 0.15 + (Math.random() - 0.5) * 0.25, vy: 0.75 + Math.random() * 0.35, vz: (Math.random() - 0.5) * 0.25, life: 1.8 + Math.random(), size: 0.7 + Math.random() * 0.8, g: -0.05 };
+    m.setColorAt(k, C([0x8b888c, 0xa9a6a8, 0x767379][Math.floor(Math.random() * 3)]).multiply(TIMES[this.time].light.clone().lerp(C(0xffd9b0), 0.35)));
     m.instanceColor!.needsUpdate = true;
   }
 
@@ -359,12 +361,13 @@ export class WorldView {
     return new THREE.Color(l.r * sky + w * t[0] + 0.04, l.g * sky + w * t[1] + 0.045, l.b * sky + w * t[2] + 0.06);
   }
   /** `aboard` : debout dans un train, donc sans ombre au sol. */
-  animate(dt: number, p: Pose, aboard = false): void {
+  animate(dt: number, p: Pose, aboard = false, bed: { x: number; y: number; z: number; d: number } | null = null): void {
     const shown = this.avatar.root.visible, x = Math.floor(p.x), z = Math.floor(p.z), c = this.world.chunks.get(chunkKey(x >> 4, z >> 4));
     if (!shown || !c) return;
     let floor: number | null = null;
     if (!aboard) floor = this.world.floorUnder(p.x, p.z, p.x, p.z, p.y + 0.01, 7);
     this.avatar.update(dt, p, this.lightAt(p.x, p.y + 1, p.z), floor);
+    this.avatar.lie(bed);
   }
   /** Boule de feu, fumée et débris. */
   blast(x: number, y: number, z: number, debris: number[]): void {
