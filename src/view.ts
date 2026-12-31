@@ -280,6 +280,8 @@ export class WorldView {
     }
     return false;
   }
+  /** Ce morceau est-il affiché ? */
+  shows(cx: number, cz: number): boolean { return this.views.has(chunkKey(cx, cz)); }
   /** Part (0 à 1) des morceaux affichés dans un petit rayon : sert à l'écran de chargement. */
   progress(x: number, z: number, r = 3): number {
     const near = this.ring.filter(([a, b]) => Math.hypot(a, b) <= r);

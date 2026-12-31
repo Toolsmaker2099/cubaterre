@@ -45,6 +45,16 @@ export function chuff(distance: number, speed: number): void {
   s.buffer = b; f.type = 'bandpass'; f.frequency.value = 500 + speed * 45; f.Q.value = 0.8; g.gain.value = 0.2 / (1 + distance / 6);
   s.connect(f).connect(g).connect(ctx.destination); s.start(t);
 }
+/** Le « vouf » d'un rail turbo : un souffle qui monte. */
+export function whoosh(distance: number): void {
+  if (!sound.on || !ctx || ctx.state !== 'running' || distance > 40) return;
+  const t = ctx.currentTime, len = 0.6, vol = 0.3 / (1 + distance / 6);
+  const b = ctx.createBuffer(1, ctx.sampleRate * len, ctx.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.sin((Math.PI * i) / d.length);
+  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  s.buffer = b; f.type = 'bandpass'; f.Q.value = 1.6; f.frequency.setValueAtTime(320, t); f.frequency.exponentialRampToValueAtTime(2200, t + len); g.gain.value = vol;
+  s.connect(f).connect(g).connect(ctx.destination); s.start(t);
+}
 /** Deux notes de sifflet au départ. */
 export function whistle(): void {
   if (!sound.on || !ctx || ctx.state !== 'running') return;
