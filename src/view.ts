@@ -7,6 +7,7 @@ import { aimParts, isFlat, itemParts, type Part } from './shapes';
 import { CS } from './terrain';
 import type { Slice } from './drill';
 import { cableModel, CableView } from './cableview';
+import { Ghost } from './ghost';
 import { drillModel } from './drillview';
 import { isSlope, routesOf } from './rails';
 import { makeTexture } from './textures';
@@ -154,6 +155,7 @@ export class WorldView {
   readonly signs: SignView;
   readonly mates: MateView;
   readonly cables: CableView;
+  readonly ghost: Ghost;
   world!: World;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -173,6 +175,7 @@ export class WorldView {
     this.mats = { opaque: mat('opaque'), cutout: mat('cutout'), glass: mat('glass'), water: mat('water') };
     this.avatar = new Avatar();
     this.trains = new TrainView(this.scene, (x, y, z) => this.lightAt(x, y, z));
+    this.ghost = new Ghost(this.scene);
     this.cables = new CableView(this.scene);
     this.signs = new SignView(this.scene, (x, y, z) => this.lightAt(x, y, z));
     this.mates = new MateView(this.scene, { light: (x, y, z) => this.lightAt(x, y, z), hand: id => this.hand(id), shows: (cx, cz) => this.shows(cx, cz) });
@@ -457,7 +460,7 @@ export class WorldView {
   private before: TimeOfDay = 'jour';
   /** La carte est toujours en plein jour, pour rester lisible. */
   mapMode(on: boolean): void {
-    if (on) { this.before = this.time; this.setTime('jour'); this.outline.visible = this.range.visible = false; this.avatar.root.visible = true; this.avatar.shadow.visible = false; this.mates.hide(); }
+    if (on) { this.before = this.time; this.setTime('jour'); this.outline.visible = this.range.visible = false; this.avatar.root.visible = true; this.avatar.shadow.visible = false; this.mates.hide(); this.ghost.hide(); }
     else { this.setTime(this.before); this.views.forEach(v => v.meshes.forEach(m => { m.visible = true; })); }
     this.sky.visible = this.bits.m.visible = !on;
     this.scene.background = on ? TIMES.jour.horizon : null;

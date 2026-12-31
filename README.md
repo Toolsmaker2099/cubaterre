@@ -69,6 +69,13 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 - Ascenseur : un bouton l'appelle à son étage, un levier ou un bloc logique le fait monter puis descendre. Cages voisines de même hauteur : elles bougent ensemble.
 - `src/cableview.ts` : câbles affichés avec l'outil en main, verts quand la commande est active.
 
+## Construire plus facilement
+- `src/pattern.ts` : formes, rotation, miroir, copie, sans jamais toucher au monde. `src/builder.ts` : outil en cours, points touchés, réglages ; `cells()` donne les cases de l'aperçu, `commit()` les écrit petit à petit, en un seul coup à annuler.
+- `src/buildpanel.ts` : panneau « Construire » et barre de l'outil. `src/ghost.ts` : aperçu transparent. `src/models.ts` : modèles tout prêts, dessinés pour un joueur qui regarde vers +z.
+- Tout nouveau bloc orienté doit être ajouté à `FACED` (ou à `turnId`), sinon il ne suit pas une copie tournée ou le miroir.
+- Limites : 24 000 cases par coup (`MOST`), 96 blocs entre deux points (`LONG`). Rien de nouveau pour le serveur : à plusieurs, chaque case suit les autorisations habituelles.
+- « Mes modèles » : clé `modeles` de la base locale, commune à tous les mondes. Pas encore dans la sauvegarde en ligne.
+
 ## Carte en relief
 - `src/map.ts` : même scène et même moteur que le jeu, avec une autre caméra (`WorldView.mapMode`, `renderMap`). Le monde est en pause pendant qu'elle est ouverte, et l'image n'est redessinée que si quelque chose change.
 - Un disque autour du point regardé, en carrés de plus en plus grands avec la distance. Près de la caméra : les morceaux du jeu, et ceux où le joueur a construit, faits par `meshChunk`. Plus loin : hauteur et couleur du dessus (`BLOCKS[id].color` ou moyenne de la texture), donc un nouveau bloc n'a rien à prévoir.

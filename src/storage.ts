@@ -1,3 +1,4 @@
+import type { Clip } from './pattern';
 import type { Kind } from './terrain';
 import type { SavedCar } from './trains';
 import { chunkKey, type SavedSign } from './world';
@@ -89,6 +90,15 @@ export class Store {
       if (row) t.objectStore(WORLDS).put(row);
       for (const c of chunks) t.objectStore(CHUNKS).put(c);
     }
+    await end;
+  }
+
+  // ---- Constructions gardées par le joueur, communes à tous ses mondes ----
+  async models(): Promise<Clip[]> { return (this.db && (await result<Clip[] | undefined>(this.db.transaction(META).objectStore(META).get('modeles')))) || []; }
+  async changeModels(fn: (list: Clip[]) => Clip[]): Promise<void> {
+    if (!this.db) throw new Error('Sauvegarde indisponible');
+    const t = this.db.transaction(META, 'readwrite'), end = done(t), s = t.objectStore(META);
+    s.put(fn((await result<Clip[] | undefined>(s.get('modeles'))) ?? []), 'modeles');
     await end;
   }
 

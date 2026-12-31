@@ -37,9 +37,9 @@ export class SignEditor {
     addEventListener('keyup', e => { if (this.open && e.code === 'Escape') this.close(false); });
     this.box.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && (this.name || e.ctrlKey || e.metaKey)) { e.preventDefault(); this.close(true); } });
   }
-  edit(text: string, done: (text: string) => void, name = false): void {
+  edit(text: string, done: (text: string) => void, name = false, title = 'Nom du lieu'): void {
     this.name = name; if (name) text = text.replace(/\n/g, ' ');
-    $('sign-title').textContent = name ? 'Nom du lieu' : 'Texte du panneau'; $('sign-ok').textContent = name ? 'Valider' : 'Écrire';
+    $('sign-title').textContent = name ? title : 'Texte du panneau'; $('sign-ok').textContent = name ? 'Valider' : 'Écrire';
     this.box.rows = name ? 2 : 4; this.box.placeholder = name ? 'Par exemple : Ma maison' : 'Écris ici'; this.box.enterKeyHint = name ? 'done' : 'enter';
     this.open = true; this.done = done; this.box.value = this.kept = text;
     $('sign').hidden = false; document.body.classList.add('writing');

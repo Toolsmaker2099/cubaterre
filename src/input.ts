@@ -9,6 +9,10 @@ export interface Actions {
   steer(side: -1 | 1): void;
   changeView(): void;
   library(): void;
+  /** Outils « Construire ». */
+  build(): void;
+  /** Molette : vrai si elle vient de servir à l'outil en cours. */
+  adjust(d: number): boolean;
   /** Joueurs et messages, dans une partie à plusieurs. */
   party(): void;
   map(): void;
@@ -112,6 +116,7 @@ export class Input {
       // La lettre compte, pas la position : M n'est pas au même endroit en AZERTY et en QWERTY.
       if (e.key.toLowerCase() === 'm') { e.stopImmediatePropagation(); this.on.map(); return; }
       if (e.key.toLowerCase() === 'j') { this.on.party(); return; }
+      if (e.code === 'KeyX') { e.stopImmediatePropagation(); this.on.build(); return; }
       if (e.code === 'KeyB') { this.on.library(); return; }
       if (e.code === 'KeyA' || e.code === 'ArrowLeft') this.on.steer(-1);
       if (e.code === 'KeyD' || e.code === 'ArrowRight') this.on.steer(1);
@@ -143,7 +148,7 @@ export class Input {
     addEventListener('mouseup', () => { this.timers.forEach(clearInterval); this.timers.clear(); });
     addEventListener('wheel', e => {
       if (!this.active || !e.deltaY) return;
-      if (!e.ctrlKey) { this.on.slotBy(Math.sign(e.deltaY)); return; }
+      if (!e.ctrlKey) { if (!this.on.adjust(-Math.sign(e.deltaY))) this.on.slotBy(Math.sign(e.deltaY)); return; }
       // Ctrl + molette, ou pincement sur un pavé tactile : zoom du jeu au lieu de celui de la page.
       e.preventDefault();
       this.on.zoom(Math.exp(-Math.max(-20, Math.min(20, e.deltaY * (e.deltaMode ? 8 : 1))) * 0.01));
