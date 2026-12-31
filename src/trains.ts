@@ -1,12 +1,20 @@
-import { IS_TURBO, TRAIN, WAGON } from './blocks';
+import { IS_RAIL, IS_TURBO, TRAIN, WAGON } from './blocks';
 import { DX, DZ, flipped, isJunction, isSlope, isSwitch, link, railAt, railLength, railPoint, routesOf, SHAPES, switchState, type End } from './rails';
 import { chunkKey, type Vec, type World } from './world';
 
 /** Position d'une voiture sur la voie. `head` et `tail` sont les côtés de la case vers l'avant et l'arrière du convoi. */
 interface Spot { x: number; y: number; z: number; head: number; tail: number; s: number }
-export interface Car extends Spot { kind: number; /** Tournée dans l'autre sens que le convoi. */ rev: boolean }
+export interface Car extends Spot { id: number; /** Joueur qui l'a posée (parties à plusieurs). */ own: number; kind: number; /** Tournée dans l'autre sens que le convoi. */ rev: boolean }
 export interface Pose3 { x: number; y: number; z: number; yaw: number; pitch: number }
-interface Convoy { cars: Car[]; v: number; /** Lancé par un rail turbo : au-dessus de son allure normale, il ne ralentit que doucement. */ boost?: boolean }
+export interface Convoy { id: number; cars: Car[]; v: number;
+  /** À plusieurs : joueur dont l'appareil le fait rouler, et s'il est aux commandes. Distance parcourue. */
+  by: number; drv: boolean; d: number;
+  /** Convoi d'un autre joueur : ses dernières positions reçues, rejouées avec un léger retard. */
+  path: Sample[];
+  /** Lancé par un rail turbo : au-dessus de son allure normale, il ne ralentit que doucement. */ boost?: boolean }
+export interface Sample { t: number; d: number; v: number; cars: Spot[] }
+/** Ce que les trains doivent savoir d'une partie à plusieurs. `me` : 0 sans connexion. */
+export interface Crew { me(): number; here(id: number): boolean; first(): boolean }
 /** Case occupée par un convoi, et voie qu'il y suit. */
 interface Lock { x: number; y: number; z: number; shape: number; c: Convoy }
 const cell = (p: { x: number; y: number; z: number }) => `${p.x},${p.y},${p.z}`;
@@ -25,6 +33,8 @@ const KICK = 70, COAST = 1.6;
 /** Plus long trajet fait d'un coup : jamais assez pour sauter par-dessus un autre train. */
 const STRIDE = 0.5;
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const newId = () => 1e6 + Math.floor(Math.random() * 2e9);
+const spotOf = (p: Spot): Spot => ({ x: p.x, y: p.y, z: p.z, head: p.head, tail: p.tail, s: p.s });
 export const isCar = (id: number) => id === TRAIN || id === WAGON;
 
 /**
@@ -32,14 +42,53 @@ export const isCar = (id: number) => id === TRAIN || id === WAGON;
  * Toutes les voitures d'un convoi avancent de la même distance le long de la voie, donc leur écart reste constant.
  */
 export class Trains {
-  private convoys: Convoy[] = [];
+  convoys: Convoy[] = [];
+  /** Partie à plusieurs, ou null : tous les trains sont alors à nous. */
+  crew: Crew | null = null;
+  /** Rails que le joueur vient d'enlever : la voiture posée dessus est à retirer, même si un autre joueur la faisait rouler. */
+  private broken = new Set<string>();
   /** Distance parcourue par chaque voiture, pour les roues. */
   readonly rolled = new WeakMap<Car, number>();
-  constructor(private world: World, private on: { lost(at: Pose3, kind: number): void; coupled(): void; bump(speed: number): void; /** Un train arrive sur un rail turbo. */ turbo(at: Pose3): void; /** Ce morceau du monde est-il affiché ? */ shown(cx: number, cz: number): boolean; /** Un train venu de l'autre branche a basculé l'aiguillage. */ switched(at: Vec): void }) {}
+  constructor(private world: World, private on: { lost(at: Pose3, kind: number): void; coupled(): void; bump(speed: number): void; /** Un train arrive sur un rail turbo. */ turbo(at: Pose3): void; /** Ce morceau du monde est-il affiché ? */ shown(cx: number, cz: number): boolean; /** Un train venu de l'autre branche a basculé l'aiguillage. */ switched(at: Vec): void }) {
+    world.onEdit((e, before, origin) => { if (origin === 'local' && IS_RAIL[before] && !IS_RAIL[e.id]) this.broken.add(cell(e)); });
+  }
   /** Cases sous les trains, refaites à chaque image : un aiguillage occupé est verrouillé. */
   private locks = new Map<string, Lock>();
 
   get cars(): Car[] { return this.convoys.flatMap(c => c.cars); }
+  // ---- À plusieurs : chaque convoi roule sur l'appareil d'un seul joueur ----
+  /** Ce convoi avance-t-il ici ? Si son joueur est parti, le plus ancien présent s'en occupe. */
+  mine(c: Convoy): boolean { const w = this.crew; if (!w) return true; const me = w.me(); return !!me && (c.by === me || (!w.here(c.by) && w.first())); }
+  /** Numéro de l'autre joueur aux commandes de ce convoi, ou 0. */
+  driver(car: Car): number { const c = this.of(car); return c && this.driven(c) ? c.by : 0; }
+  private driven(c: Convoy): boolean { const w = this.crew; return !!w && c.drv && c.by !== w.me() && w.here(c.by); }
+  /** Prend le convoi en charge ici, là où on le voit. */
+  private take(c: Convoy): void { c.by = this.crew?.me() ?? 0; c.drv = false; c.path = []; }
+  /** Prend les commandes, si personne ne les tient. */
+  claim(car: Car): void { const c = this.of(car); if (c && this.crew?.me() && !this.driven(c)) { this.take(c); c.drv = true; } }
+  /** Lâche les commandes : quelqu'un d'autre à bord peut conduire. */
+  release(): void { for (const c of this.convoys) if (this.mine(c)) c.drv = false; }
+  private make(cars: Car[], v = 0): Convoy { return { id: newId(), cars, v, by: this.crew?.me() ?? 0, drv: false, d: 0, path: [] }; }
+  /** Rejoue le trajet d'un convoi conduit ailleurs, en suivant la voie entre deux positions reçues. */
+  private follow(c: Convoy, now: number): void {
+    if (!c.path.length) { c.v = 0; return; }
+    const t = now - 180, k = c.path.findIndex(s => s.t > t), last = c.path[c.path.length - 1], a = k > 0 ? c.path[k - 1] : k < 0 ? last : c.path[0], b = k > 0 ? c.path[k] : a;
+    const d = a.d + (b.d - a.d) * (b === a ? 0 : (t - a.t) / (b.t - a.t)), step = d - c.d;
+    c.cars.forEach((car, i) => {
+      Object.assign(car, d === a.d ? a.cars[i] : this.moved(a.cars[i], d - a.d)[0]);
+      this.rolled.set(car, (this.rolled.get(car) ?? 0) + step * (car.rev ? -1 : 1));
+    });
+    c.d = d; c.v = k < 0 && t - last.t > 300 ? 0 : b.v;
+  }
+  /** Reçoit la position d'un convoi conduit ailleurs. `same` : mêmes voitures, dans le même ordre. */
+  hear(c: Convoy, s: Sample, same: boolean): void {
+    if (!same) { c.path = [s]; c.d = s.d; c.cars.forEach((k, i) => Object.assign(k, s.cars[i])); return; }
+    const last = c.path[c.path.length - 1];
+    if (!last) c.path.push({ t: s.t - 125, d: c.d, v: 0, cars: c.cars.map(spotOf) }); else if (s.t - last.t > 250) c.path.push({ ...last, t: s.t - 125 });
+    c.path.push(s);
+    while (c.path.length > 12) c.path.shift();
+  }
+
   private of(car: Car): Convoy | undefined { return this.convoys.find(c => c.cars.includes(car)); }
   has(car: Car): boolean { return !!this.of(car); }
   speed(car: Car): number { return this.of(car)?.v ?? 0; }
@@ -94,7 +143,7 @@ export class Trains {
     const [x, y, z] = railPoint(q.tail, q.head, Math.min(1, Math.max(0, p.s / railLength(q.shape))));
     return [p.x + x, p.y + y + TOP, p.z + z];
   }
-  private moved(p: Spot, ds: number, by?: Convoy, enter?: (p: Spot) => boolean | void, meter?: { turbo: number }): [Spot, number] { const c = { x: p.x, y: p.y, z: p.z, head: p.head, tail: p.tail, s: p.s }; return [c, this.advance(c, ds, by, enter, meter)]; }
+  private moved(p: Spot, ds: number, by?: Convoy, enter?: (p: Spot) => boolean | void, meter?: { turbo: number }): [Spot, number] { const c = spotOf(p); return [c, this.advance(c, ds, by, enter, meter)]; }
 
   // ---- Aiguillages et croisements ----
   /** Un autre convoi occupe cette jonction sur l'autre voie. */
@@ -122,7 +171,7 @@ export class Trains {
       if (Math.hypot(at[0] - front[0], at[1] - front[1], at[2] - front[2]) > 0.1) { between = []; this.moved(c.cars[i - 1], -SPACING, undefined, note(between)); }
       seen.push(...between);
     }
-    for (const s of seen) if (!this.locks.has(cell(s))) { this.locks.set(cell(s), { ...s, c }); this.align(s.x, s.y, s.z, s.shape); }
+    for (const s of seen) if (!this.locks.has(cell(s))) { this.locks.set(cell(s), { ...s, c }); if (this.mine(c)) this.align(s.x, s.y, s.z, s.shape); }
   }
   private occupyAll(): void { this.locks.clear(); for (const c of this.convoys) if (c.cars.every(k => this.loaded(k))) this.occupy(c); }
   /** Prochain aiguillage que le train de `rider` abordera par l'entrée et qui peut encore changer. */
@@ -187,7 +236,7 @@ export class Trains {
     for (let d = 0; d < SPACING; d += 0.06) {
       if (this.advance(probe, 0.06, c, p => { const q = this.ends(p); if (q) way.push({ x: p.x, y: p.y, z: p.z, shape: q.shape, c }); }) < 0.059) return false;
       for (const o of this.convoys) {
-        if (o === c) continue;
+        if (o === c || this.driven(o)) continue;
         const hit = o.cars.find(k => k.x === probe.x && k.y === probe.y && k.z === probe.z && Math.hypot(...this.point(k).map((v, i) => v - this.point(probe)[i])) < 0.07);
         if (!hit) continue;
         // Les deux trains se touchent par-dessus un aiguillage : il doit suivre cette voie.
@@ -195,6 +244,7 @@ export class Trains {
         const flipped = hit.head !== probe.head;
         if (flipped) this.flip(o);
         if (o.cars[o.cars.length - 1] !== hit || !this.layout([...o.cars, ...c.cars])) { if (flipped) this.flip(o); return false; }
+        this.take(o);
         const n = o.cars.length, m = c.cars.length;
         c.v = (c.v * m + o.v * n) / (n + m); c.cars = [...o.cars, ...c.cars];
         this.convoys.splice(this.convoys.indexOf(o), 1);
@@ -218,9 +268,9 @@ export class Trains {
     if (this.crossed({ x, y, z }, shape)) return 'full';
     const [a, b] = SHAPES[shape];
     const [head, tail] = dot(a) > dot(b) ? [a, b] : [b, a];
-    const car: Car = { kind, x, y, z, head: head.d, tail: tail.d, s: railLength(shape) / 2, rev: false }, p = this.point(car);
+    const car: Car = { id: newId(), own: this.crew?.me() ?? 0, kind, x, y, z, head: head.d, tail: tail.d, s: railLength(shape) / 2, rev: false }, p = this.point(car);
     if (this.cars.some(c => { const q = this.point(c); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 0.7; })) return 'full';
-    const c: Convoy = { cars: [car], v: 0 };
+    const c = this.make([car]);
     this.convoys.push(c); this.note(car, true);
     const coupled = this.coupleBothEnds(c);
     this.occupyAll();
@@ -234,8 +284,8 @@ export class Trains {
     for (const atFront of [front, !front]) {
       const end = atFront ? c.cars[0] : c.cars[c.cars.length - 1], [spot, got] = this.moved(end, atFront ? SPACING : -SPACING);
       if (got < SPACING - 1e-6) continue;
-      const car: Car = { ...spot, kind, rev: end.rev && end.kind === kind }, cars = atFront ? [car, ...c.cars] : [...c.cars, car];
-      if (this.layout(cars)) { c.cars = cars; this.note(car, true); this.occupyAll(); return true; }
+      const car: Car = { ...spot, id: newId(), own: this.crew?.me() ?? 0, kind, rev: end.rev && end.kind === kind }, cars = atFront ? [car, ...c.cars] : [...c.cars, car];
+      if (this.layout(cars)) { const drv = c.drv; this.take(c); c.drv = drv; c.cars = cars; this.note(car, true); this.occupyAll(); return true; }
     }
     return false;
   }
@@ -251,28 +301,38 @@ export class Trains {
     const p = this.point(car);
     // Un autre train a pris la place entre-temps.
     if (this.cars.some(c => { const q = this.point(c); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 0.7; })) return;
-    const c: Convoy = { cars: [car], v: 0 };
+    const c = this.make([car]);
     this.convoys.push(c); this.coupleBothEnds(c);
   }
   private detach(car: Car): void {
     const c = this.of(car);
-    if (!c) return;
+    if (!c || this.driven(c)) return;
     const i = c.cars.indexOf(car), parts = [c.cars.slice(0, i), c.cars.slice(i + 1)].filter(p => p.length);
-    this.convoys.splice(this.convoys.indexOf(c), 1, ...parts.map(cars => ({ cars, v: c.v })));
+    this.convoys.splice(this.convoys.indexOf(c), 1, ...parts.map(cars => this.make(cars, c.v)));
     this.occupyAll();
   }
 
   // ---- Simulation ----
   /** `drive` : -1 à 1 dans le sens de la locomotive, demandé par le passager de `rider`. */
   update(dt: number, rider: Car | null, drive: number, fast: boolean): void {
-    for (const car of this.cars) if (this.loaded(car) && railAt(this.world, car.x, car.y, car.z) < 0) {
+    const now = performance.now();
+    for (const c of this.convoys) {
+      if (!this.mine(c)) { this.follow(c, now); continue; }
+      if (c.path.length) { c.path[c.path.length - 1].cars.forEach((s, i) => Object.assign(c.cars[i], s)); c.path = []; }
+      if (!this.crew) continue;
+      // Dans la locomotive, on tient les commandes ; dans un wagon, dès qu'on les touche.
+      const on = !!rider && c.cars.includes(rider);
+      if (!on) c.drv = false; else if (rider.kind === TRAIN || Math.abs(drive) > 0.1) c.drv = true;
+    }
+    for (const car of this.cars) if (this.loaded(car) && railAt(this.world, car.x, car.y, car.z) < 0 && (this.broken.has(cell(car)) || this.mine(this.of(car)!)) && !this.driver(car)) {
       const at = { x: car.x + 0.5, y: car.y, z: car.z + 0.5, yaw: 0, pitch: 0 };
       const h = this.world.history;
       h.within(h.culprit(car.x, car.y, car.z), () => this.remove(car)); this.on.lost(at, car.kind);
     }
+    this.broken.clear();
     this.occupyAll();
     for (const c of [...this.convoys]) {
-      if (!this.convoys.includes(c)) continue;
+      if (!this.convoys.includes(c) || !this.mine(c)) continue;
       if (!c.cars.every(k => this.loaded(k))) { c.v = 0; continue; }
       const loco = rider && c.cars.includes(rider) ? (rider.kind === TRAIN ? rider : c.cars.find(k => k.kind === TRAIN)) : undefined;
       let slope = 0;
@@ -318,9 +378,11 @@ export class Trains {
   private roll(c: Convoy, ds: number, meter?: { turbo: number }): void {
     const back = ds < 0, want = Math.abs(ds), sign = back ? -1 : 1;
     const lead = back ? c.cars[c.cars.length - 1] : c.cars[0];
+    if (this.crew && this.facing(lead, sign)) { this.stop(c); return; }
     const go = Math.max(0, Math.min(want, this.moved(lead, sign * (want + HALF), c)[1] - HALF));
     const next = c.cars.map(k => this.moved(k, sign * go, undefined, undefined, k === lead ? meter : undefined));
     if (go < 1e-6 || next.some(([, got]) => got < go - 1e-6)) { this.stop(c); return; }
+    c.d += sign * go;
     c.cars.forEach((k, i) => { Object.assign(k, next[i][0]); this.rolled.set(k, (this.rolled.get(k) ?? 0) + sign * go * (k.rev ? -1 : 1)); });
     if (back) this.flip(c);
     const joined = this.couple(c);
@@ -328,6 +390,16 @@ export class Trains {
     if (back) this.flip(c);
     if (joined) this.occupyAll(); else this.occupy(c);
     if (go < want - 1e-6) this.stop(c);
+  }
+  /** Un train conduit par un autre joueur est juste devant : on s'arrête, sans s'accrocher à lui. */
+  private facing(lead: Spot, sign: number): boolean {
+    const cars = this.convoys.filter(o => this.driven(o)).flatMap(o => o.cars).filter(k => Math.abs(k.x - lead.x) + Math.abs(k.z - lead.z) < 5);
+    if (!cars.length) return false;
+    for (let i = 1; i <= 7; i++) {
+      const p = this.moved(lead, sign * i * 0.2)[0], at = this.point(p);
+      if (cars.some(k => k.x === p.x && k.y === p.y && k.z === p.z && Math.hypot(...this.point(k).map((v, j) => v - at[j])) < 0.25)) return true;
+    }
+    return false;
   }
   private stop(c: Convoy): void { if (Math.abs(c.v) > 1.5) this.on.bump(Math.abs(c.v)); c.v = 0; }
 
@@ -352,7 +424,7 @@ export class Trains {
   }
   save(): SavedCar[][] { return this.convoys.map(c => c.cars.map(k => [k.kind, k.x, k.y, k.z, k.head, k.tail, Math.round(k.s * 1e4) / 1e4, k.rev ? 1 : 0])); }
   load(list: SavedCar[][]): void {
-    this.convoys = list.map(cars => ({ v: 0, cars: cars.filter(k => isCar(k[0])).map(([kind, x, y, z, head, tail, s, rev]) => ({ kind, x, y, z, head, tail, s, rev: !!rev })) })).filter(c => c.cars.length);
+    this.convoys = list.map(cars => this.make(cars.filter(k => isCar(k[0])).map(([kind, x, y, z, head, tail, s, rev]) => ({ id: newId(), own: 0, kind, x, y, z, head, tail, s, rev: !!rev })))).filter(c => c.cars.length);
   }
 }
 export { wrap as wrapAngle };

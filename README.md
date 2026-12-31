@@ -32,7 +32,8 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 - `serveur/partie.ts` : Worker Cloudflare « cubaterre-parties », un Durable Object (SQLite) par partie, liaison `PARTIES`, classe `Partie`. `npm run build:serveur` donne `dist-serveur/partie.js`. Il n'est pas publié par GitHub : le déposer à la main, avant le site si `PROTOCOL` change. Un nouveau bloc avec plusieurs états (porte, lampe) demande aussi de le republier.
 - Son adresse est `VITE_PARTIES_URL` dans `.env` ; vide, tout le jeu à plusieurs est masqué.
 - Monde ouvert à plusieurs : la vraie version est sur le serveur, l'hôte en garde une copie sur son appareil. Un invité ne garde que la fiche de la partie (`room.guest`).
-- Pas encore partagés : explosifs et trains, bloqués par `soon()` dans `src/main.ts`.
+- Explosifs : celui qui allume une mèche calcule sa chute et creuse le cratère ; les autres voient la même mèche et l'explosion (message `lit`), puis reçoivent les blocs. Il faut l'autorisation de casser chez les autres (`mayBlast`).
+- Trains : `src/railnet.ts`. Chaque convoi roule chez un seul joueur (`by`) et les autres rejouent son trajet le long de la voie avec 180 ms de retard (`Trains.follow`). Aux commandes (`drv`), personne ne peut lui prendre ni modifier son train. Chaque envoi compare les trains d'ici à ceux que le serveur connaît ; il est accepté ou refusé en entier.
 
 ## Annuler et rétablir
 - `src/history.ts` : `world.history` garde en mémoire les 100 derniers coups (80 000 cases au plus), jusqu'au changement de monde ou à la fermeture. `World.apply()` y note chaque bloc.
