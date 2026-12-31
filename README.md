@@ -9,6 +9,8 @@ Jeu de construction par blocs, créatif et solo. Three.js + TypeScript, site sta
 - `src/terrain.ts` : relief déterministe à partir d'une graine. Le modifier change les mondes déjà créés.
 - `src/storage.ts` : IndexedDB, plusieurs mondes ; pour chacun, graine + joueur + trains + blocs modifiés seulement. `src/worldsmenu.ts` : liste des mondes dans le menu.
 - `src/blocks.ts` : registre des blocs. Ne jamais renuméroter les identifiants.
+- `src/hotbar.ts` : barre de neuf cases (rangée avec le joueur, monde par monde) et bibliothèque. Pour proposer un nouveau bloc : l'ajouter à `BLOCKS`, puis à un onglet de `LIBRARY`, dans `src/blocks.ts`.
+- Identifiants 35 à 70 : laine, béton et verre coloré, douze teintes chacun, dans l'ordre de `HUES`. 71 à 79 libres.
 - `src/input.ts` : clavier, souris, tactile. `src/view.ts` et `src/mesher.ts` : affichage. `src/textures.ts` : textures dessinées par le code.
 
 ## Mise en ligne
