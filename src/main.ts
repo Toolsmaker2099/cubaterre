@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { AIR, BED, BEDROCK, BEDS, BLOCKS, BRAZIER, CAMPFIRE, CANDLE, DOOR, FLUE, GATE, HEARTH, IS_FREE, IS_RAIL, itemOf, LADDER, POST, RAIL, SIGN, SWITCH, TABLE_LAMP, TNT, TORCH, TRAIN, TRAPDOOR, WAGON, WATER } from './blocks';
 import { Fluid } from './fluid';
 import { Hotbar } from './hotbar';
-import { Input } from './input';
+import { Input, type Actions } from './input';
 import { bedPair, flip, flueTop, isBed, isFire, isLit, isSign, planObject, touchLight, watchObjects } from './objects';
 import { EYE, Player } from './player';
 import { keepStorage, setupPwa } from './pwa';
@@ -112,6 +112,7 @@ async function boot(): Promise<void> {
       view.blast(at.x, at.y, at.z, debris); boom(d); player.blast(at.x, at.y, at.z);
       if (!calm) shake = Math.max(shake, Math.min(1, 6 / (d + 3)));
     });
+    w.history.cancel = s => tnt.cancel(s);
   };
   const settle = (o: Opened | null) => {
     enter(world);
@@ -197,7 +198,7 @@ async function boot(): Promise<void> {
   };
   const editSign = (x: number, y: number, z: number) => {
     const w = world;
-    writer.edit(w.signs.get(`${x},${y},${z}`)?.[3] ?? '', text => { if (world === w) { w.write(x, y, z, text); thud('place'); } });
+    writer.edit(w.signs.get(`${x},${y},${z}`)?.[3] ?? '', text => { if (world === w) { w.history.run(() => w.write(x, y, z, text)); thud('place'); } });
   };
   const SLEEP = 3.2, curtain = $('sleep');
   const lieDown = (x: number, y: number, z: number) => {
@@ -235,6 +236,16 @@ async function boot(): Promise<void> {
       if (top !== null) view.smoke(f.x, top, f.z);
     }
   };
+  const travel = (back: boolean) => {
+    if (!playing || asleep || writer.open) return;
+    const h = world.history, had = ride || player.fits(player.x, player.y, player.z), list = back ? h.undo() : h.redo();
+    if (!list) { toast(back ? 'Plus rien à annuler.' : 'Plus rien à rétablir.'); return; }
+    hasEdit(); thud(back ? 'break' : 'place');
+    if (had && !ride && !player.fits(player.x, player.y, player.z) && !player.makeRoom()) { player.unstick(); player.vx = player.vy = player.vz = 0; toast('Un bloc est revenu à ta place : te voilà juste au-dessus.'); return; }
+    let near = Infinity;
+    for (const c of list) near = Math.min(near, Math.hypot(c.x - player.x, c.y - player.y, c.z - player.z));
+    if (near > 24 && near < Infinity) toast(`Coup ${back ? 'annulé' : 'rétabli'} à ${Math.round(near)} blocs d'ici.`);
+  };
   /** Zoom visé : gardé d'une partie à l'autre en vue extérieure, remis à 1 dans les yeux. `zoom` le rejoint en douceur. */
   let scope = 1, zoom = prefs.zoom, zoomTimer = 0;
   const zoomGoal = () => (prefs.eyes === 'yeux' ? scope : prefs.zoom);
@@ -248,71 +259,73 @@ async function boot(): Promise<void> {
   setEyes(prefs.eyes);
   // Après être monté ou avoir posé une voiture, garder le bouton enfoncé ne doit plus rien poser.
   let lastPlace = 0, spent = false;
+  const act: Actions['act'] = (kind, at) => {
+    if (!playing || asleep || writer.open) return;
+    placeCamera(); if (kind !== 'pick') view.avatar.swing();
+    if (kind === 'place') {
+      const now = performance.now(), again = now - lastPlace < 350;
+      lastPlace = now;
+      if (spent && again) return;
+      spent = false;
+    }
+    if (kind === 'light' && ride) { leave(); return; }
+    const held = hotbar.held, { block: hit, car } = aim(at, kind === 'break' && held === WATER);
+    if (car) {
+      if (kind === 'break') { const p = trains.pose(car); trains.remove(car); view.burst(p.x - 0.5, p.y, p.z - 0.5, BLOCKS[car.kind].color); thud('break'); }
+      else if (kind === 'pick') hotbar.take(car.kind);
+      else if (kind === 'place' && isCar(held)) { spent = true; if (trains.append(held, car)) thud('place'); else toast('Pas assez de voie pour accrocher une voiture de plus.'); }
+      else { spent = true; board(car); }
+      hasEdit();
+      return;
+    }
+    if (!hit) return;
+    if (hit.id === TNT && (kind === 'light' || (kind === 'place' && held !== TNT))) { tnt.light(hit.x, hit.y, hit.z); thud('place'); return; }
+    if ((kind === 'light' || kind === 'place') && canOpen(hit.id)) { spent = true; useDoor(hit.x, hit.y, hit.z); return; }
+    if (kind === 'light' || kind === 'place') {
+      if (isBed(hit.id)) { spent = true; lieDown(hit.x, hit.y, hit.z); return; }
+      if (isSign(hit.id)) { spent = true; editSign(hit.x, hit.y, hit.z); return; }
+      if (kind === 'light' ? SWITCH[hit.id] : touchLight(hit, held)) { spent = true; if (applyAll(flip(world, hit.x, hit.y, hit.z))) click(!isLit(hit.id)); return; }
+    }
+    if (kind === 'light') return;
+    if (kind === 'pick') { hotbar.take(IS_RAIL[hit.id] ? RAIL : itemOf(hit.id)); return; }
+    if (kind === 'break') {
+      if (hit.id === BEDROCK) { toast('Le socle ne se casse pas.'); return; }
+      if (world.apply({ x: hit.x, y: hit.y, z: hit.z, id: AIR })) { view.burst(hit.x, hit.y, hit.z, BLOCKS[hit.id].color); thud('break'); }
+      return;
+    }
+    const x = hit.x + hit.nx, y = hit.y + hit.ny, z = hit.z + hit.nz;
+    if (y >= H) { toast('Limite de hauteur atteinte.'); return; }
+    if (isCar(held)) {
+      const on = IS_RAIL[hit.id] ? hit : IS_RAIL[world.get(x, y, z)] ? { x, y, z } : null;
+      spent = true;
+      if (!on) { toast(`${BLOCKS[held].name} : à poser sur un rail.`); return; }
+      const done = trains.place(held, on.x, on.y, on.z, player.yaw);
+      if (done === 'full') toast('Il y a déjà une voiture ici.'); else { thud('place'); hasEdit(); }
+      return;
+    }
+    if (IS_RAIL[world.get(x, y, z)]) return;
+    if (held === RAIL) {
+      if (!IS_FREE[world.get(x, y, z)]) return;
+      if (placeRail(world, x, y, z, player.yaw)) thud('place'); else toast('Un rail se pose sur un bloc solide.');
+      return;
+    }
+    if (held === WATER) { if (IS_FREE[world.get(x, y, z)] && world.apply({ x, y, z, id: held })) thud('place'); return; }
+    const free = (a: number, b: number, c: number) => b < H && IS_FREE[world.get(a, b, c)] === 1;
+    const list = planObject(world, held, hit, player.yaw, free) ?? plan(world, held, hit, player.yaw, free);
+    if (typeof list === 'string') { toast(list); return; }
+    if (list.some(touches) || !applyAll(list)) return;
+    thud('place');
+    // Garder le doigt appuyé ne doit pas ouvrir la porte qu'on vient de poser.
+    if (canOpen(held) || SWITCH[held] || isBed(held)) spent = true;
+    if (isSign(held)) { spent = true; editSign(list[0].x, list[0].y, list[0].z); }
+  };
   const input = new Input(canvas, {
     look(dx, dy) {
       const k = 0.0023 * prefs.sensitivity / (prefs.eyes === 'yeux' ? zoom : 1);
       player.yaw -= dx * k; player.pitch = Math.max(-1.55, Math.min(1.55, player.pitch - dy * k));
     },
-    act(kind, at) {
-      if (!playing || asleep) return;
-      placeCamera(); if (kind !== 'pick') view.avatar.swing();
-      if (kind === 'place') {
-        const now = performance.now(), again = now - lastPlace < 350;
-        lastPlace = now;
-        if (spent && again) return;
-        spent = false;
-      }
-      if (kind === 'light' && ride) { leave(); return; }
-      const held = hotbar.held, { block: hit, car } = aim(at, kind === 'break' && held === WATER);
-      if (car) {
-        if (kind === 'break') { const p = trains.pose(car); trains.remove(car); view.burst(p.x - 0.5, p.y, p.z - 0.5, BLOCKS[car.kind].color); thud('break'); }
-        else if (kind === 'pick') hotbar.take(car.kind);
-        else if (kind === 'place' && isCar(held)) { spent = true; if (trains.append(held, car)) thud('place'); else toast('Pas assez de voie pour accrocher une voiture de plus.'); }
-        else { spent = true; board(car); }
-        hasEdit();
-        return;
-      }
-      if (!hit) return;
-      if (hit.id === TNT && (kind === 'light' || (kind === 'place' && held !== TNT))) { tnt.light(hit.x, hit.y, hit.z); thud('place'); return; }
-      if ((kind === 'light' || kind === 'place') && canOpen(hit.id)) { spent = true; useDoor(hit.x, hit.y, hit.z); return; }
-      if (kind === 'light' || kind === 'place') {
-        if (isBed(hit.id)) { spent = true; lieDown(hit.x, hit.y, hit.z); return; }
-        if (isSign(hit.id)) { spent = true; editSign(hit.x, hit.y, hit.z); return; }
-        if (kind === 'light' ? SWITCH[hit.id] : touchLight(hit, held)) { spent = true; if (applyAll(flip(world, hit.x, hit.y, hit.z))) click(!isLit(hit.id)); return; }
-      }
-      if (kind === 'light') return;
-      if (kind === 'pick') { hotbar.take(IS_RAIL[hit.id] ? RAIL : itemOf(hit.id)); return; }
-      if (kind === 'break') {
-        if (hit.id === BEDROCK) { toast('Le socle ne se casse pas.'); return; }
-        if (world.apply({ x: hit.x, y: hit.y, z: hit.z, id: AIR })) { view.burst(hit.x, hit.y, hit.z, BLOCKS[hit.id].color); thud('break'); }
-        return;
-      }
-      const x = hit.x + hit.nx, y = hit.y + hit.ny, z = hit.z + hit.nz;
-      if (y >= H) { toast('Limite de hauteur atteinte.'); return; }
-      if (isCar(held)) {
-        const on = IS_RAIL[hit.id] ? hit : IS_RAIL[world.get(x, y, z)] ? { x, y, z } : null;
-        spent = true;
-        if (!on) { toast(`${BLOCKS[held].name} : à poser sur un rail.`); return; }
-        const done = trains.place(held, on.x, on.y, on.z, player.yaw);
-        if (done === 'full') toast('Il y a déjà une voiture ici.'); else { thud('place'); hasEdit(); }
-        return;
-      }
-      if (IS_RAIL[world.get(x, y, z)]) return;
-      if (held === RAIL) {
-        if (!IS_FREE[world.get(x, y, z)]) return;
-        if (placeRail(world, x, y, z, player.yaw)) thud('place'); else toast('Un rail se pose sur un bloc solide.');
-        return;
-      }
-      if (held === WATER) { if (IS_FREE[world.get(x, y, z)] && world.apply({ x, y, z, id: held })) thud('place'); return; }
-      const free = (a: number, b: number, c: number) => b < H && IS_FREE[world.get(a, b, c)] === 1;
-      const list = planObject(world, held, hit, player.yaw, free) ?? plan(world, held, hit, player.yaw, free);
-      if (typeof list === 'string') { toast(list); return; }
-      if (list.some(touches) || !applyAll(list)) return;
-      thud('place');
-      // Garder le doigt appuyé ne doit pas ouvrir la porte qu'on vient de poser.
-      if (canOpen(held) || SWITCH[held] || isBed(held)) spent = true;
-      if (isSign(held)) { spent = true; editSign(list[0].x, list[0].y, list[0].z); }
-    },
+    // Un appel, un coup : tout ce qu'il change s'annule ensemble.
+    act: (kind, at) => world.history.run(() => act(kind, at)),
     toggleFly() { if (asleep) return; leave(); player.flying = !player.flying; if (player.flying) player.vy = 3; },
     changeView() {
       const next: Record<Eyes, Eyes> = { dos: 'face', face: 'yeux', yeux: 'dos' };
@@ -321,6 +334,8 @@ async function boot(): Promise<void> {
     },
     zoom: k => { if (playing) zoomBy(k); },
     library: () => hotbar.toggle(true),
+    undo: () => travel(true),
+    redo: () => travel(false),
     slot: n => hotbar.select(n),
     slotBy: d => hotbar.select(hotbar.slot + d),
     pause: () => pause(),
@@ -442,6 +457,8 @@ async function boot(): Promise<void> {
   let last = performance.now(), slow = { t: 0, n: 0 }, drift = 0;
   let useShown = '';
   const useOf = (id: number) => (canOpen(id) ? (isOpen(id) ? 'Fermer' : 'Ouvrir') : isBed(id) ? 'Dormir' : isSign(id) ? 'Écrire' : SWITCH[id] ? (isLit(id) ? 'Éteindre' : 'Allumer') : '');
+  const undoButton = $('b-undo'), redoButton = $('b-redo');
+  const dim = (b: HTMLElement, off: boolean) => { if (b.classList.toggle('off', off) !== (b.ariaDisabled === 'true')) b.ariaDisabled = String(off); };
   const frame = (now: number) => {
     requestAnimationFrame(frame);
     const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
@@ -489,6 +506,7 @@ async function boot(): Promise<void> {
       useShown = use + say; $('b-fire').textContent = use; $('hint').textContent = 'E : ' + say;
       document.body.classList.toggle('can-use', !!use); document.body.classList.toggle('riding', use === 'Descendre');
     }
+    dim(undoButton, !world.history.canUndo); dim(redoButton, !world.history.canRedo);
     document.body.classList.toggle('flying', player.flying);
     view.animate(playing ? dt : 0, asleep ? { ...shown(), yaw: 0, pitch: 0, vx: 0, vy: 0, vz: 0, grounded: true, flying: false } : shown(), !!ride || !!asleep, asleep);
     view.signs.update(dt, world, player.x, player.y, player.z);

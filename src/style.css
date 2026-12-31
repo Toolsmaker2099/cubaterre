@@ -29,6 +29,12 @@ button { cursor: pointer; border: 0; touch-action: manipulation; }
 .front #cross { display: none; }
 #stick { position: absolute; left: calc(20px + var(--l)); bottom: calc(22px + var(--b)); width: 132px; height: 132px; border-radius: 50%; place-items: center; background: var(--glass); border: 2px solid rgb(255 253 244 / .35); }
 #knob { width: 58px; height: 58px; border-radius: 50%; background: var(--paper); opacity: .92; }
+/* Au-dessus du joystick, à portée du pouce gauche. */
+#steps { position: absolute; left: calc(20px + var(--l)); bottom: calc(168px + var(--b)); width: 132px; grid-template-columns: 1fr 1fr; gap: 8px; }
+.touch #steps { pointer-events: none; }
+#steps button { height: 48px; padding: 0; border-radius: 16px; background: var(--glass); border: 2px solid rgb(255 253 244 / .35); display: grid; place-items: center; pointer-events: auto; touch-action: none; }
+#steps button.on:not(.off) { background: var(--paper); color: var(--ink); }
+#steps button.off svg { opacity: .35; }
 #acts { position: absolute; right: calc(16px + var(--r)); bottom: calc(18px + var(--b)); grid-template-columns: 78px 78px; gap: 8px; }
 .touch #acts { pointer-events: none; }
 #acts button { height: 60px; padding: 0; border-radius: 18px; background: var(--glass); border: 2px solid rgb(255 253 244 / .35); font-size: 14px; font-weight: 800; pointer-events: auto; touch-action: none; }

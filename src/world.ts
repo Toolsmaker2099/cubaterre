@@ -1,4 +1,5 @@
 import { AIR, BEDROCK, BLOCKS, CASTS_SHADE, DIM, GLOWS, IS_ITEM, IS_RAIL, IS_SHAPED, IS_SOLID, RAIL, TINT, WATER } from './blocks';
+import { History } from './history';
 import { DX, DZ } from './rails';
 import { isSign, tidy } from './objects';
 import { aimParts, solidParts, type Part } from './shapes';
@@ -32,6 +33,8 @@ export class World {
   readonly edits: Map<number, Map<number, number>>;
   /** Textes des panneaux, par « x,y,z ». Passer par write() pour les changer. */
   readonly signs = new Map<string, SavedSign>();
+  /** Coups du joueur, pour annuler et rétablir. */
+  readonly history = new History(this);
   private listeners: EditListener[] = [];
   private writers: SignListener[] = [];
   private loaders: ((c: Chunk) => void)[] = [];
@@ -57,7 +60,13 @@ export class World {
     m.set(i, id);
     const c = this.chunks.get(key);
     if (c) { c.data[i] = id; this.column(c, i % (CS * CS)); if (GLOWS[id] || GLOWS[before]) this.lamps(c); }
-    if (isSign(before) && !isSign(id)) this.signs.delete(`${x},${y},${z}`);
+    if (origin === 'local') this.history.record(x, y, z, before, id);
+    const at = `${x},${y},${z}`, text = isSign(before) && !isSign(id) ? this.signs.get(at)?.[3] : undefined;
+    if (text) {
+      this.signs.delete(at);
+      // Annuler remet le panneau, puis son texte.
+      if (origin === 'local') this.history.also({ undo: () => this.write(x, y, z, text), redo: () => undefined });
+    }
     for (const fn of this.listeners) fn(edit, before, origin);
     return true;
   }
@@ -65,7 +74,9 @@ export class World {
   write(x: number, y: number, z: number, text: string, origin: EditOrigin = 'local'): void {
     const t = tidy(text), key = `${x},${y},${z}`;
     if (!isSign(this.get(x, y, z)) || (this.signs.get(key)?.[3] ?? '') === t) return;
+    const was = this.signs.get(key)?.[3] ?? '';
     if (t) this.signs.set(key, [x, y, z, t]); else this.signs.delete(key);
+    if (origin === 'local') this.history.also({ undo: () => this.write(x, y, z, was), redo: () => this.write(x, y, z, t) });
     for (const fn of this.writers) fn(x, y, z, t, origin);
   }
   /** Reprend les textes d'une sauvegarde. */

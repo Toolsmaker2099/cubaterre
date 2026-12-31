@@ -7,6 +7,9 @@ export interface Actions {
   toggleFly(): void;
   changeView(): void;
   library(): void;
+  /** Annule le dernier coup, ou rétablit le dernier coup annulé. */
+  undo(): void;
+  redo(): void;
   /** Rapproche (> 1) ou éloigne (< 1) la vue. */
   zoom(ratio: number): void;
   slot(n: number): void;
@@ -87,7 +90,15 @@ export class Input {
     // event.code désigne la position de la touche : ZQSD sur AZERTY, WASD sur QWERTY.
     const row = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9'];
     addEventListener('keydown', e => {
-      if (!this.active || e.ctrlKey || e.metaKey) return;
+      if (!this.active) return;
+      if (e.ctrlKey || e.metaKey) {
+        // Ici la lettre compte, pas la position : Ctrl+Z est au même endroit que dans les autres logiciels, en AZERTY aussi.
+        const k = e.key.toLowerCase();
+        if (e.altKey || (k !== 'z' && k !== 'y')) return;
+        e.preventDefault();
+        if (k === 'y' || e.shiftKey) this.on.redo(); else this.on.undo();
+        return;
+      }
       if (e.code === 'Escape' || e.code === 'KeyP') { this.on.pause(); return; }
       if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Tab') e.preventDefault();
       if (e.repeat) return;
@@ -115,8 +126,9 @@ export class Input {
       if (!this.active || !document.pointerLockElement || e.button > 2) return;
       e.preventDefault();
       const kind = kinds[e.button];
-      this.on.act(kind, null);
+      // La répétition d'abord : si l'action ouvre une fenêtre, stop() doit pouvoir l'arrêter.
       if (kind !== 'pick') { const t = setInterval(() => this.on.act(kind, null), REPEAT); this.timers.add(t); }
+      this.on.act(kind, null);
     });
     addEventListener('mouseup', () => { this.timers.forEach(clearInterval); this.timers.clear(); });
     addEventListener('wheel', e => {
@@ -220,7 +232,12 @@ export class Input {
     };
     for (const kind of ['break', 'place'] as const) {
       let t = 0;
-      hold($('b-' + kind), () => { this.on.act(kind, null); t = setInterval(() => this.on.act(kind, null), REPEAT + 60); }, () => clearInterval(t));
+      hold($('b-' + kind), () => { t = setInterval(() => this.on.act(kind, null), REPEAT + 60); this.on.act(kind, null); }, () => clearInterval(t));
+    }
+    // Un toucher : un coup. Garder le doigt appuyé : les coups défilent.
+    for (const kind of ['undo', 'redo'] as const) {
+      let t = 0;
+      hold($('b-' + kind), () => { this.on[kind](); t = setTimeout(() => { t = setInterval(() => this.on[kind](), 170); }, 480); }, () => { clearTimeout(t); clearInterval(t); });
     }
     hold($('b-up'), () => { this.held.up = true; }, () => { this.held.up = false; });
     hold($('b-down'), () => { this.held.down = true; }, () => { this.held.down = false; });

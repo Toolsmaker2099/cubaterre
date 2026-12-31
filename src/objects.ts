@@ -71,7 +71,7 @@ register(FLUE, { draw: near => (near(4) === FLUE ? PIPE : CAP), solid: () => PIP
 for (const on of [true, false]) {
   const k = on ? 0 : 1, glow = (p: Part) => (on ? lit(p) : p);
   register(TABLE_LAMP + k, fixed([box(5, 0, 5, 11, 1.5, 11, T.timber), box(7.25, 1.5, 7.25, 8.75, 6, 8.75, T.iron), glow(box(4, 6, 4, 12, 12, 12)), glow(box(5, 12, 5, 11, 14, 11))], NONE, [box(4, 0, 4, 12, 14, 12)]));
-  register(HANGING_LAMP + k, fixed([box(7.5, 11, 7.5, 8.5, 16, 8.5), box(6, 10, 6, 10, 11, 10), box(3, 8, 3, 13, 10, 13), glow(box(5, 4, 5, 11, 8, 11, T.lampGlass))], NONE, [box(3, 4, 3, 13, 16, 13)]));
+  register(HANGING_LAMP + k, fixed([box(7.5, 11, 7.5, 8.5, 16, 8.5), box(6, 10, 6, 10, 11, 10), box(4, 9, 4, 12, 10, 12), glow(box(5, 3, 5, 11, 9, 11, T.lampGlass))], NONE, [box(4, 3, 4, 12, 16, 12)]));
   const s = POST + (on ? 0 : 3), pole = [box(6, 0, 6, 10, 16, 10)];
   register(s, fixed([box(4, 0, 4, 12, 2, 12), box(5, 2, 5, 11, 4, 11), box(7, 4, 7, 9, 16, 9)], pole, [box(5, 0, 5, 11, 16, 11)]));
   register(s + 1, fixed([box(7, 0, 7, 9, 16, 9)], pole, pole));

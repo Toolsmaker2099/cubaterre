@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BLOCKS, HUES, LAYERS, RAIL, T } from './blocks';
+import { BLOCKS, HUES, LAYERS, RAIL, T, TORCH } from './blocks';
 import { rng } from './noise';
 import { itemParts } from './shapes';
 
@@ -251,9 +251,17 @@ export function blockIcon(id: number, size = 72): HTMLCanvasElement {
     return out;
   }
   if (b.shaped) {
-    const parts = [...itemParts(id)], tall = Math.max(16, ...parts.map(p => p.b[4])) / 16, k = size * 0.44 / 16 / (tall > 2 ? 2.1 : tall > 1 ? 1.45 : 1), up = k * 1.09;
+    const parts = [...itemParts(id)], tall = Math.max(16, ...parts.map(p => p.b[4])) / 16;
+    let k = size * 0.44 / 16 / (tall > 1 ? 1.45 : 1), up = k * 1.09, mx = size / 2, my = size * 0.03;
     // Projection du haut vers le bas : x part à droite, z à gauche, comme les blocs pleins.
-    const at = (x: number, y: number, z: number): [number, number] => [size / 2 + (x - z) * k, size * 0.03 + (x + z) * k * 0.545 + (16 * tall - y) * up];
+    const at = (x: number, y: number, z: number): [number, number] => [mx + (x - z) * k, my + (x + z) * k * 0.545 + (16 * tall - y) * up];
+    if (id >= TORCH) {
+      // Objet plus petit ou plus haut qu'un bloc : on le cadre au plus près, sans trop le grossir.
+      const all = parts.flatMap(({ b: [x0, y0, z0, x1, y1, z1] }) => [at(x0, y0, z1), at(x1, y0, z1), at(x1, y0, z0), at(x0, y1, z0), at(x0, y1, z1), at(x1, y1, z0), at(x1, y1, z1)]);
+      const [xs, ys] = [0, 1].map(e => { const v = all.map(q => q[e]); return [Math.min(...v), Math.max(...v)]; });
+      const grow = Math.min(2.2, (size * 0.92) / Math.max(xs[1] - xs[0], ys[1] - ys[0]));
+      mx = size / 2 + (mx - (xs[0] + xs[1]) / 2) * grow; my = size / 2 + (my - (ys[0] + ys[1]) / 2) * grow; k *= grow; up *= grow;
+    }
     const images = new Map<string, HTMLCanvasElement>(), img = (layer: number, shade: number, clear: number) => { const q = layer + '/' + shade; if (!images.has(q)) images.set(q, face(layer, shade, clear)); return images.get(q)!; };
     // De la plus lointaine à la plus proche.
     parts.sort((p, q) => { const [a, c] = [p.b, q.b]; return a[3] <= c[0] || a[4] <= c[1] || a[5] <= c[2] ? -1 : c[3] <= a[0] || c[4] <= a[1] || c[5] <= a[2] ? 1 : a[0] + a[1] + a[2] - c[0] - c[1] - c[2]; });
