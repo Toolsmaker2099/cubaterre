@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BLOCKS, CROSS, HUES, IS_RAIL, LAYERS, SWITCH, T, TORCH } from './blocks';
+import { BLOCKS, CROSS, HUES, IS_RAIL, IS_TURBO, LAYERS, SWITCH, T, TORCH } from './blocks';
 import { rng } from './noise';
 import { itemParts } from './shapes';
 
@@ -218,6 +218,14 @@ function build(): void {
   paint(T.signalGo, signal([52, 226, 104]));
   paint(T.signalTurn, signal([255, 142, 30]));
   paint(T.railMetal, (x, y) => mix([168, 178, 194], [208, 216, 226], step(n8(x, y), 3)));
+  // Rail turbo : deux losanges lumineux par case, sans avant ni arrière puisqu'il marche dans les deux sens. Le reste est ajouré.
+  const spark = (across: number, along: number): Px => {
+    const d = Math.abs(across - 16) / 7.5 + Math.abs(along - Math.floor(along) - 0.5) / 0.46;
+    return d > 1 ? [40, 190, 236, 0] : d > 0.5 ? [52, 208, 248] : [226, 252, 255];
+  };
+  paint(T.turboStraight, (x, y) => spark(x + 0.5, (y + 0.5) / 16));
+  paint(T.turboCurve, (x, y) => spark(Math.hypot(x + 0.5, y + 0.5), (Math.atan2(y + 0.5, x + 0.5) / (Math.PI / 2)) * 2));
+  paint(T.turboMetal, (x, y) => mix([238, 164, 34], [255, 208, 84], step(n8(x, y), 3)));
   HUES.forEach(({ color }, i) => {
     const base: RGB = [color >> 16, (color >> 8) & 255, color & 255];
     // Un peu de gris dans le noir, pour que le relief reste visible.
@@ -280,7 +288,8 @@ export function blockIcon(id: number, size = 72): HTMLCanvasElement {
     // Un tronçon de voie posé à plat, avec ses rails.
     const top = face(b.top, 1), q = top.getContext('2d')!;
     const bars = (color: string, wide: number) => { q.fillStyle = color; for (const x of [3, 25]) { q.fillRect(x, 0, wide, S); if (id === CROSS) q.fillRect(0, x, S, wide); } };
-    bars('#5b6272', 4); bars('#dfe6ee', 2.5);
+    if (IS_TURBO[id]) q.drawImage(face(T.turboStraight, 1, 0), 0, 0);
+    bars('#5b6272', 4); bars(IS_TURBO[id] ? '#ffc23c' : '#dfe6ee', 2.5);
     if (id === SWITCH) for (const [color, wide, r] of [['#5b6272', 4, 0], ['#ffb04a', 2.5, 0.7]] as const) for (const k of [5, 27]) { q.strokeStyle = color; q.lineWidth = wide; q.beginPath(); q.arc(0, S, k - r, -Math.PI / 2, 0); q.stroke(); }
     g.setTransform((size * 0.48) / S, (size * 0.27) / S, (-size * 0.48) / S, (size * 0.27) / S, size / 2, size * 0.23);
     g.drawImage(top, 0, 0);

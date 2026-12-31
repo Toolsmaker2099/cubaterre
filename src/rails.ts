@@ -1,4 +1,4 @@
-import { AIR, CROSS, IS_FLOOR, IS_RAIL, RAIL, SWITCH } from './blocks';
+import { AIR, CROSS, IS_FLOOR, IS_RAIL, IS_TURBO, RAIL, SWITCH, TURBO } from './blocks';
 import type { World } from './world';
 
 /** Directions : 0 = +x, 1 = -x, 2 = +z, 3 = -z. L'opposée de d est d ^ 1. */
@@ -28,7 +28,7 @@ export const flipped = (id: number) => SWITCH + ((id - SWITCH) ^ 8);
 const flat = (a: number, b: number) => SHAPES.findIndex(s => s.every(q => !q.up && (q.d === a || q.d === b)));
 const NO_ROUTE: readonly number[] = [];
 const ROUTES: (readonly number[])[] = [];
-SHAPES.forEach((_, s) => { ROUTES[RAIL + s] = [s]; });
+SHAPES.forEach((_, s) => { ROUTES[RAIL + s] = ROUTES[TURBO + s] = [s]; });
 for (let i = 0; i < 16; i++) {
   const { trunk, side, turned } = switchState(SWITCH + i), both = [flat(trunk, trunk ^ 1), flat(trunk, side)];
   ROUTES[SWITCH + i] = turned ? both.reverse() : both;
@@ -101,13 +101,13 @@ function join(w: World, x: number, y: number, z: number, end: End): Join | null 
     if (shape < 0) continue;
     // Tordre une voie déjà posée vaut un peu moins : deux voies parallèles restent séparées.
     const value = isCurve(shape) && !here ? 7 : 10;
-    if (!best || value > best.value) best = { x: nx, y: ny, z: nz, id: RAIL + shape, value };
+    if (!best || value > best.value) best = { x: nx, y: ny, z: nz, id: (IS_TURBO[id] ? TURBO : RAIL) + shape, value };
   }
   return best;
 }
 
-/** Pose un rail : il choisit sa forme selon ses voisins, puis les voisins s'y raccordent. */
-export function placeRail(w: World, x: number, y: number, z: number, yaw: number): boolean {
+/** Pose un rail, ordinaire ou turbo (`kind`) : il choisit sa forme selon ses voisins, puis les voisins s'y raccordent. */
+export function placeRail(w: World, x: number, y: number, z: number, yaw: number, kind = RAIL): boolean {
   if (!IS_FLOOR[w.get(x, y - 1, z)]) return false;
   const axis = Math.abs(Math.sin(yaw)) > Math.abs(Math.cos(yaw)) ? 1 : 0;
   let top = -1, shape = 0, joins: Join[] = [];
@@ -120,9 +120,15 @@ export function placeRail(w: World, x: number, y: number, z: number, yaw: number
       + (found.every(j => j?.value === 7) ? 1 : 0);
     if (score > top) { top = score; shape = s; joins = found.filter(j => j !== null); }
   });
-  if (!w.apply({ x, y, z, id: RAIL + shape })) return false;
+  if (!w.apply({ x, y, z, id: kind + shape })) return false;
   for (const j of joins) w.apply({ x: j.x, y: j.y, z: j.z, id: j.id });
   return true;
+}
+
+/** Change un rail ordinaire en turbo, ou l'inverse, sans toucher à sa forme. Faux si ce n'est pas l'autre sorte de rail. */
+export function convertRail(w: World, x: number, y: number, z: number, kind: number): boolean {
+  const id = w.get(x, y, z), from = kind === TURBO ? RAIL : TURBO;
+  return id >= from && id < from + SHAPES.length && w.apply({ x, y, z, id: kind + id - from });
 }
 
 /**

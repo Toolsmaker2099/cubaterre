@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AIR, BLOCKS, GLOWS, IS_OPAQUE, IS_RAIL, IS_SHAPED, IS_WATER, LIGHT, T, waterHeight, type Pass } from './blocks';
+import { AIR, BLOCKS, GLOWS, IS_OPAQUE, IS_RAIL, IS_SHAPED, IS_WATER, IS_TURBO, LIGHT, T, waterHeight, type Pass } from './blocks';
 import { DX, DZ, isCurve, isJunction, isSlope, isSwitch, railPoint, routesOf, SHAPES, signalBoxes, switchState } from './rails';
 import { drawParts, isFlat, type Part } from './shapes';
 import { CS, H, idx } from './terrain';
@@ -122,7 +122,7 @@ export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeom
     return still ? 0.88 : Math.max(0.06, sum / n);
   };
   /** Quatre coins dans le sens direct ; `turn` fait tourner la texture par quarts de tour, ou donne u et v (0 ou 1) de chaque coin. */
-  const quad = (p: [number, number, number][], layer: number, shade: number, light: number, turn: number | [number, number][] = 0) => {
+  const quad = (p: [number, number, number][], layer: number, shade: number, light: number, turn: number | [number, number][] = 0, glow = 0) => {
     const buf = bufs.cutout, base = buf.v;
     buf.room();
     p.forEach(([px, py, pz], k) => {
@@ -130,7 +130,7 @@ export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeom
       buf.pos.set([px, py, pz], buf.v * 3);
       const c = typeof turn === 'number' ? (k + turn) & 3 : 0, [u, v] = typeof turn === 'number' ? [c === 1 || c === 2 ? 1 : 0, c >= 2 ? 1 : 0] : turn[k];
       buf.dat.set([layer, shade * 255, light * 255, lamp * 255], buf.v * 4);
-      buf.tex.set([u * UV, v * UV, tone, 0], buf.v * 4);
+      buf.tex.set([u * UV, v * UV, tone, glow], buf.v * 4);
       buf.v++;
     });
     for (const q of [0, 1, 2, 0, 2, 3]) buf.ind[buf.i++] = base + q;
@@ -163,7 +163,7 @@ export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeom
     }
   };
   /** Deux files de rail en relief, de t0 à t1 le long de la voie. `lift` : hauteur du dessus. */
-  const metal = (x: number, y: number, z: number, shape: number, light: number, from = 0, to = 1, lift = 0.11, bright = 1) => {
+  const metal = (x: number, y: number, z: number, shape: number, light: number, from = 0, to = 1, lift = 0.11, bright = 1, tex: number = T.railMetal) => {
     const [a, b] = SHAPES[shape], n = isCurve(shape) ? 5 : 1;
     // Point décalé sur le côté de la voie, à la hauteur voulue.
     const at = (t: number, off: number, up: number): [number, number, number] => {
@@ -176,9 +176,9 @@ export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeom
     };
     for (const c of [-0.33, 0.33]) for (let k = 0; k < n; k++) {
       const t0 = from + ((to - from) * k) / n, t1 = from + ((to - from) * (k + 1)) / n, l = c - 0.04, r = c + 0.04;
-      quad([at(t0, l, lift), at(t0, r, lift), at(t1, r, lift), at(t1, l, lift)], T.railMetal, bright, light);
-      quad([at(t0, r, 0.02), at(t1, r, 0.02), at(t1, r, lift), at(t0, r, lift)], T.railMetal, 0.62 * bright, light);
-      quad([at(t1, l, 0.02), at(t0, l, 0.02), at(t0, l, lift), at(t1, l, lift)], T.railMetal, 0.62 * bright, light);
+      quad([at(t0, l, lift), at(t0, r, lift), at(t1, r, lift), at(t1, l, lift)], tex, bright, light);
+      quad([at(t0, r, 0.02), at(t1, r, 0.02), at(t1, r, lift), at(t0, r, lift)], tex, 0.62 * bright, light);
+      quad([at(t1, l, 0.02), at(t0, l, 0.02), at(t0, l, lift), at(t1, l, lift)], tex, 0.62 * bright, light);
     }
   };
   const CORNERS = [[0, 1], [1, 1], [1, 0], [0, 0]];
@@ -197,7 +197,7 @@ export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeom
     shape(x, y, z, i, [{ b: post, tex: T.railMetal }, { b: lamp, tex: turned ? T.signalTurn : T.signalGo, glow: 1 }]);
   };
   /** Ballast et traverses en texture, puis les rails. */
-  const rail = (x: number, y: number, z: number, i: number, shape: number) => {
+  const rail = (x: number, y: number, z: number, i: number, shape: number, turbo: boolean) => {
     const [a] = SHAPES[shape], light = sky(i), h = (cx: number, cz: number) => {
       const up = a.up ? a : null;
       return y + 0.03 + (up ? (DX[up.d] ? (DX[up.d] > 0 ? cx : 1 - cx) : DZ[up.d] > 0 ? cz : 1 - cz) : 0);
@@ -207,14 +207,16 @@ export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeom
     const turn = isCurve(shape) ? [3, 2, 0, 1][shape - 6] : DX[a.d] ? 1 : 0;
     quad(bed, isCurve(shape) ? T.railCurve : T.railStraight, 1, light, turn);
     if (isSlope(shape)) quad([bed[3], bed[2], bed[1], bed[0]], T.railStraight, 0.55, light, turn);
-    metal(x, y, z, shape, light);
+    // Losanges lumineux entre les rails, un peu au-dessus des traverses.
+    if (turbo) quad(bed.map(([px, py, pz]): [number, number, number] => [px, py + 0.02, pz]), isCurve(shape) ? T.turboCurve : T.turboStraight, 1, light, turn, 1);
+    metal(x, y, z, shape, light, 0, 1, 0.11, 1, turbo ? T.turboMetal : T.railMetal);
   };
   const ao = [0, 0, 0, 0];
   for (let y = 0; y <= maxY; y++) for (let z = 0; z < CS; z++) for (let x = 0; x < CS; x++) {
     const i = x + 1 + (z + 1) * P + (y + 1) * PP, id = pad[i];
     if (!id) continue;
     if (isJunction(id)) { junction(x, y, z, i, id); continue; }
-    if (IS_RAIL[id]) { rail(x, y, z, i, routesOf(id)[0]); continue; }
+    if (IS_RAIL[id]) { rail(x, y, z, i, routesOf(id)[0], IS_TURBO[id] === 1); continue; }
     if (IS_SHAPED[id]) { shape(x, y, z, i, drawParts(id, d => pad[i + (d < 4 ? DX[d] + DZ[d] * P : d === 4 ? PP : -PP)])); continue; }
     const def = BLOCKS[id], buf = bufs[def.pass];
     const wet = IS_WATER[id] === 1, low = wet && !IS_WATER[pad[i + PP]];
