@@ -18,6 +18,7 @@ import { CharacterScreen } from './character';
 import { Cloud } from './cloud';
 import { chunksOf, Party, PartyError, partyReady, pseudo, readParty } from './party';
 import { PartyPanel } from './partypanel';
+import { RailNet } from './railnet';
 import { loadPrefs, local, savePrefs, Store, toEdits, type Room, type SavedPlayer, type WorldRow } from './storage';
 import { CS, H, isKind, type Kind } from './terrain';
 import { Explosives } from './tnt';
@@ -90,6 +91,7 @@ async function boot(): Promise<void> {
     said: (p, t) => toast(`${p.name} : ${t}`),
     touched: () => { if (ready && !ride && !player.fits(player.x, player.y, player.z)) player.unstick(); },
     over: e => void ended(e),
+    seat: (id, who) => { const car = trains.cars.find(c => c.id === id); return car && trains.loaded(car) ? seatOf(car, who) : null; },
   });
   /** La partie s'arrête pour nous : le monde de l'hôte lui reste, un invité retourne dans un monde à lui. */
   const ended = async (e: PartyError) => {
@@ -112,7 +114,7 @@ async function boot(): Promise<void> {
     if (origin === 'local') hasGame = true;
   });
   setInterval(save, 5000);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (playing) pause(); else void save(); cloud.push(); } else if (!playing) cloud.refresh(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { trains.release(); if (playing) pause(); else void save(); cloud.push(); } else if (!playing) cloud.refresh(); });
   addEventListener('pagehide', () => void save());
 
   // ---- Monde et point de départ ----
@@ -130,7 +132,7 @@ async function boot(): Promise<void> {
   };
   /** Le joueur dort : temps écoulé, et place du personnage couché (pieds, direction de la tête). */
   let asleep: { t: number; x: number; y: number; z: number; d: number } | null = null;
-  let fluid!: Fluid, tnt!: Explosives, trains!: Trains, shake = 0;
+  let fluid!: Fluid, tnt!: Explosives, trains!: Trains, railnet!: RailNet, shake = 0;
   /** Voiture dans laquelle le joueur est monté, et rotation de la voie que la vue doit encore suivre. */
   let ride: Car | null = null, rideYaw = 0, turnLeft = 0, puffAt = 0;
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -144,18 +146,20 @@ async function boot(): Promise<void> {
       shown: (cx, cz) => view.shows(cx, cz),
       switched: at => clack(Math.hypot(at.x - player.x, at.y - player.y, at.z - player.z)),
     });
+    railnet = new RailNet(trains, { gone: (at, kind) => { view.burst(at.x - 0.5, at.y, at.z - 0.5, BLOCKS[kind].color); if (Math.hypot(at.x - player.x, at.y - player.y, at.z - player.z) < 20) thud('break'); } });
     tnt = new Explosives(w, (at, debris, id) => {
       const power = BOMBS[id].radius / BOMBS[TNT].radius, d = Math.hypot(at.x - player.x, at.y - player.y - 1, at.z - player.z);
-      view.blast(at.x, at.y, at.z, debris, power); boom(d, power); player.blast(at.x, at.y, at.z, 9 * power);
+      view.blast(at.x, at.y, at.z, debris, power); boom(d, power); if (!playing) return;
+      player.blast(at.x, at.y, at.z, 9 * power);
       if (!calm) shake = Math.max(shake, Math.min(1.6, (6 * power) / (d + 3)));
     });
     w.history.cancel = s => tnt.cancel(s);
   };
   const settle = (o: Opened | null) => {
     enter(world); joining = '';
+    if (o) { if (!o.row.room?.guest) trains.load(o.row.trains); world.loadSigns(o.row.signs); }
     if (!current.room) party.leave();
-    else { if (!party.ready(current.room)) reach(current.room); party.attach(world); }
-    if (o) { trains.load(o.row.trains); world.loadSigns(o.row.signs); }
+    else { if (!party.ready(current.room)) reach(current.room); party.attach(world, railnet, tnt); }
     if (o?.row.player) { const { slot: _s, bar: _b, ...p } = o.row.player; Object.assign(player, { vx: 0, vy: 0, vz: 0 }, p); } else spawn();
   };
   settle(saved);
@@ -188,14 +192,33 @@ async function boot(): Promise<void> {
     const block = world.raycast(from, dir, reach, water), car = trains.pick(from, dir, reach, ride);
     return car && (!block || car.t < block.t) ? { block: null, car: car.car } : { block, car: null };
   };
-  /** Ce qui n'est pas encore partagé entre joueurs. */
-  const soon = (what: string) => { if (current.room) toast(`${what} à plusieurs, c'est pour bientôt. En attendant, ça marche dans un monde à toi seul.`); return !!current.room; };
+  /** Joueurs à bord d'une voiture, `me` compris, dans un ordre identique chez tout le monde. */
+  const aboard = (car: Car, me: number) => [...new Set([...[...party.mates.values()].filter(m => m.car === car.id).map(m => m.person.id), me])].sort((a, b) => a - b);
+  /** Place debout sur le plancher : dans un wagon à deux, l'un devant et l'autre derrière. */
+  const seatOf = (car: Car, who: number) => {
+    const p = trains.pose(car), all = aboard(car, who);
+    if (ride === car && party.me && !all.includes(party.me)) { all.push(party.me); all.sort((a, b) => a - b); }
+    const back = car.kind === TRAIN ? 0.33 : all.length < 2 ? 0 : all.indexOf(who) ? 0.28 : -0.28;
+    return { x: p.x + Math.sin(p.yaw) * back, y: p.y + 0.2 - Math.sin(p.pitch) * back, z: p.z + Math.cos(p.yaw) * back };
+  };
+  /** Un autre joueur tient les commandes de ce train : on ne le modifie pas. */
+  const driven = (car: Car) => { const by = trains.driver(car); if (by) toast(`${party.nameOf(by)} conduit ce train.`); return !!by; };
+  let toldDriver = 0;
+  /** Prend les commandes si personne ne les tient. */
+  const takeOver = (car: Car) => {
+    const by = trains.driver(car), now = performance.now();
+    if (!by) trains.claim(car); else if (now - toldDriver > 6000) { toldDriver = now; toast(`${party.nameOf(by)} conduit. Tu es passager.`); }
+  };
   const board = (car: Car) => {
+    if (current.room && !party.on) { toast('Connexion perdue : les trains attendront.'); return; }
+    if (current.room && aboard(car, party.me).length > (car.kind === TRAIN ? 1 : 2)) { toast(car.kind === TRAIN ? 'La locomotive est prise : monte dans un wagon.' : 'Ce wagon est plein.'); return; }
     ride = car; player.flying = false; turnLeft = 0;
     const p = trains.pose(car); rideYaw = p.yaw;
     // Dans la locomotive, on se tourne vers l'avant.
     if (car.kind === TRAIN) { turnLeft = wrapAngle(p.yaw - player.yaw); whistle(); }
-    toast(!trains.pulled(car) ? 'Ce wagon a besoin d\'une locomotive pour rouler.'
+    const by = trains.driver(car);
+    if (current.room && car.kind === TRAIN && !by) trains.claim(car);
+    toast(by ? `${party.nameOf(by)} conduit. Tu es passager.` : !trains.pulled(car) ? 'Ce wagon a besoin d\'une locomotive pour rouler.'
       : input.touch ? 'Joystick vers le haut pour avancer, vers le bas pour freiner et reculer.' : 'Z pour avancer, S pour freiner et reculer, R pour aller plus vite, E pour descendre.');
   };
   const leave = () => {
@@ -215,10 +238,10 @@ async function boot(): Promise<void> {
   /** Debout sur le plancher de la voiture ; la vue suit les virages en douceur. */
   const followRide = (dt: number) => {
     if (!ride) return;
-    const p = trains.pose(ride), back = ride.kind === TRAIN ? 0.33 : 0, v = Math.abs(trains.speed(ride));
+    const p = trains.pose(ride), v = Math.abs(trains.speed(ride));
     turnLeft += wrapAngle(p.yaw - rideYaw); rideYaw = p.yaw;
     const k = turnLeft * (1 - Math.exp(-dt * 6)); player.yaw += k; turnLeft -= k;
-    Object.assign(player, { x: p.x + Math.sin(p.yaw) * back, y: p.y + 0.2 - Math.sin(p.pitch) * back, z: p.z + Math.cos(p.yaw) * back, vx: 0, vy: 0, vz: 0, grounded: true });
+    Object.assign(player, { ...seatOf(ride, party.me), vx: 0, vy: 0, vz: 0, grounded: true });
     puffAt += v * dt;
   };
   const steam = () => {
@@ -350,11 +373,11 @@ async function boot(): Promise<void> {
     if (kind === 'light' && ride) { leave(); return; }
     if (hotbar.held === DRILL && kind === 'break') { dig(); return; }
     const held = hotbar.held, { block: hit, car } = aim(at, kind === 'break' && held === WATER);
-    if (car && kind !== 'pick' && soon('Les trains')) { spent = true; return; }
     if (car) {
+      if (kind === 'break' && current.room && (driven(car) || !party.mayRail(car.own))) return;
       if (kind === 'break') { const p = trains.pose(car); trains.remove(car); view.burst(p.x - 0.5, p.y, p.z - 0.5, BLOCKS[car.kind].color); thud('break'); }
       else if (kind === 'pick') hotbar.take(car.kind);
-      else if (kind === 'place' && isCar(held)) { spent = true; if (trains.append(held, car)) thud('place'); else toast('Pas assez de voie pour accrocher une voiture de plus.'); }
+      else if (kind === 'place' && isCar(held)) { spent = true; if (current.room && (driven(car) || !party.mayRail())) return; if (trains.append(held, car)) thud('place'); else toast('Pas assez de voie pour accrocher une voiture de plus.'); }
       else { spent = true; board(car); }
       hasEdit();
       return;
@@ -362,7 +385,7 @@ async function boot(): Promise<void> {
     if (held === DRILL && kind === 'place') { dig(); return; }
     if (!hit) return;
     // Toucher une TNT l'allume ; les explosifs plus forts attendent le bouton Allumer ou la touche E.
-    if (hit.id in BOMBS && (kind === 'light' || (kind === 'place' && hit.id === TNT && held !== TNT))) { if (soon('Les explosifs')) { spent = true; return; } tnt.light(hit.x, hit.y, hit.z); thud('place'); return; }
+    if (hit.id in BOMBS && (kind === 'light' || (kind === 'place' && hit.id === TNT && held !== TNT))) { if (current.room && !party.mayBlast()) { spent = true; return; } tnt.light(hit.x, hit.y, hit.z); thud('place'); return; }
     if ((kind === 'light' || kind === 'place') && canOpen(hit.id)) { spent = true; useDoor(hit.x, hit.y, hit.z); return; }
     if (kind === 'light' || kind === 'place') {
       if (isBed(hit.id)) { spent = true; lieDown(hit.x, hit.y, hit.z); return; }
@@ -379,7 +402,7 @@ async function boot(): Promise<void> {
     }
     const x = hit.x + hit.nx, y = hit.y + hit.ny, z = hit.z + hit.nz;
     if (y >= H) { toast('Limite de hauteur atteinte.'); return; }
-    if (isCar(held) && soon('Les trains')) { spent = true; return; }
+    if (isCar(held) && current.room && !party.mayRail()) { spent = true; return; }
     if (isCar(held)) {
       const on = IS_RAIL[hit.id] ? hit : IS_RAIL[world.get(x, y, z)] ? { x, y, z } : null;
       spent = true;
@@ -423,7 +446,7 @@ async function boot(): Promise<void> {
     },
     // Un appel, un coup : tout ce qu'il change s'annule ensemble.
     act: (kind, at) => world.history.run(() => act(kind, at)),
-    steer(side) { if (next && ride && next.turned !== ((side === 1) === next.right)) flipSwitch(next.x, next.y, next.z); },
+    steer(side) { if (next && ride && !trains.driver(ride) && next.turned !== ((side === 1) === next.right)) flipSwitch(next.x, next.y, next.z); },
     toggleFly() { if (asleep) return; leave(); if (ride) return; player.flying = !player.flying; if (player.flying) player.vy = 3; },
     changeView() {
       const next: Record<Eyes, Eyes> = { dos: 'face', face: 'yeux', yeux: 'dos' };
@@ -518,7 +541,7 @@ async function boot(): Promise<void> {
   play.addEventListener('click', () => {
     if (!ready) return;
     // La partie a été quittée pour un autre appareil : on y revient.
-    if (current.room && !party.room) { reach(current.room); party.attach(world); }
+    if (current.room && !party.room) { reach(current.room); party.attach(world, railnet, tnt); }
     $('status').textContent = '';
     unlockSound(); keepStorage(); hasGame = true; playing = true; document.body.classList.add('playing'); play.blur(); input.start();
     if (input.touch) player.autoJump = true;
@@ -578,7 +601,7 @@ async function boot(): Promise<void> {
       try {
         const room = await Party.create({ name, look: character.current, world: current.name, seed: current.seed, kind: current.kind, trains: trains.save(), signs: world.saveSigns(), chunks: [...world.edits].map(([k, m]) => [`${Math.floor(k / 65536) - 32768},${(k % 65536) - 32768}`, [...m].flat()]) });
         room.host = name; current.room = room; await store.link(current.id, room);
-        reach(room); party.attach(world);
+        reach(room); party.attach(world, railnet, tnt);
         return null;
       } catch (e) { return e instanceof Error ? e.message : String(e); }
     },
@@ -617,13 +640,13 @@ async function boot(): Promise<void> {
       const a = Math.random() * 6.28;
       if (at) next.player = { x: at.x + Math.cos(a) * 1.3, y: at.y, z: at.z + Math.sin(a) * 1.3, yaw: at.yaw, pitch: 0, flying: at.flying, slot: 0, bar: [...hotbar.ids] };
       if (!row) await store.add(next); else await store.link(row.id, next.room);
-      show({ row: { ...next, trains: Array.isArray(s.trains) ? s.trains : [], signs: s.signs }, chunks: chunksOf(s) });
+      show({ row: { ...next, signs: s.signs }, chunks: chunksOf(s) });
       hasGame = true; refreshMenu();
       return null;
     } catch (e) {
       if (!(e instanceof PartyError)) throw e;
       if (row && (e.why === 'inconnu' || e.why === 'fini' || e.why === 'sorti')) await store.remove(row.id);
-      if (current.room) { reach(current.room); party.attach(world); } else party.leave();
+      if (current.room) { reach(current.room); party.attach(world, railnet, tnt); } else party.leave();
       return e.message;
     }
   }
@@ -651,9 +674,12 @@ async function boot(): Promise<void> {
   const frame = (now: number) => {
     requestAnimationFrame(frame);
     const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
+    party.place = [player.x, player.y, player.z, player.yaw, player.pitch, (player.grounded || ride ? 1 : 0) | (player.flying ? 2 : 0) | (playing ? 0 : 4), hotbar.held, swings, ride?.id ?? 0];
+    // À plusieurs, le monde continue pendant que ce joueur regarde le menu ou la carte.
+    const idle = ready && !!current.room && (!playing || map.open || character.open);
+    if (idle) { trains.update(dt, null, 0, false); if (ride && trains.has(ride)) followRide(dt); if (party.mayBuild) fluid.update(dt); tnt.update(dt); }
     // L'écran « Mon personnage » cache tout le monde : inutile de le dessiner derrière.
     if (ready && character.open) return;
-    party.place = [player.x, player.y, player.z, player.yaw, player.pitch, (player.grounded || ride ? 1 : 0) | (player.flying ? 2 : 0) | (playing ? 0 : 4), hotbar.held, swings];
     if (map.open) { map.frame(dt); return; }
     // Au-delà de l'allure normale, on charge d'abord le terrain vers lequel le train fonce.
     const rush = ride && playing ? Math.max(0, Math.min(1, (Math.abs(trains.speed(ride)) - 13) / 7)) * 28 : 0, way = rush && ride ? trains.heading(ride) : { x: 0, z: 0 }, ease = 1 - Math.exp(-dt * 2);
@@ -671,8 +697,8 @@ async function boot(): Promise<void> {
       const go = asleep ? { x: 0, z: 0, up: false, down: false, fast: false } : input.intent();
       sleepOn(dt); tendFires(dt);
       if (ride && (go.up || go.down || !trains.has(ride))) leave();
-      // À plusieurs, les trains restent à l'arrêt tant qu'ils ne sont pas partagés.
-      if (!current.room) trains.update(dt, ride, -go.z, go.fast);
+      if (current.room && ride && Math.abs(go.z) > 0.1 && trains.pulled(ride)) takeOver(ride);
+      trains.update(dt, ride, -go.z, go.fast);
       if (ride) followRide(dt); else { player.update(dt, go); puffAt += dt * 4; }
       const zk = input.zoomKeys();
       if (zk) zoomBy(Math.exp(zk * dt * 1.6));
@@ -695,7 +721,7 @@ async function boot(): Promise<void> {
       placeCamera();
       if (!hasGame) { view.camera.position.set(player.x, player.y + EYE + 9, player.z); view.camera.rotation.set(-0.2, player.yaw + drift * 0.03, 0); }
     }
-    next = playing && ride && trains.has(ride) ? trains.ahead(ride) : null; showWays();
+    next = playing && ride && trains.has(ride) && !trains.driver(ride) ? trains.ahead(ride) : null; showWays();
     const drilling = playing && hotbar.held === DRILL && !target.car, slice = drilling ? drill.aim(world, player, now) : null, bomb = target.block && target.block.id in BOMBS ? target.block : null;
     if (drilling) view.highlightSlice(slice); else view.highlight(target.block, target.car && trains.pose(target.car));
     const lit = tnt.charges.reduce<(typeof tnt.charges)[number] | null>((a, c) => (a && BOMBS[a.id].radius >= BOMBS[c.id].radius ? a : c), null);
