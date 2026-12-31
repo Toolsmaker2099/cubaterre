@@ -12,29 +12,33 @@ export interface Part {
   b: readonly [number, number, number, number, number, number];
   /** Couche de texture ; par défaut celle du bloc. */
   tex?: number;
-  /** Toujours en pleine lumière : flamme, ampoule. */
-  glow?: boolean;
+  /** 1 = toujours en pleine lumière (ampoule, braise), 2 = flamme animée. */
+  glow?: 1 | 2;
+  /** Étire l'image entière sur la face, au lieu de suivre la grille. */
+  fit?: boolean;
 }
 /** Bloc voisin : 0 = +x, 1 = -x, 2 = +z, 3 = -z, 4 = au-dessus, 5 = en dessous. */
 export type Near = (d: number) => number;
-interface Shape { draw(near: Near): readonly Part[]; /** Collisions, si elles diffèrent du dessin. */ solid?(near: Near): readonly Part[]; /** Visée et contour. */ aim?(near: Near): readonly Part[] }
+export interface Shape { draw(near: Near): readonly Part[]; /** Collisions, si elles diffèrent du dessin. */ solid?(near: Near): readonly Part[]; /** Visée et contour. */ aim?(near: Near): readonly Part[] }
 
 const SHAPES: Shape[] = [];
+/** Une seule épaisseur : la face n'existe pas sur la tranche. `a` = axe de la normale. */
+export const isFlat = (b: Part['b'], a: number) => [0, 1, 2].some(e => e !== a && b[e] === b[e + 3]);
 const FULL: readonly Part[] = [{ b: [0, 0, 0, 16, 16, 16] }];
 const NONE: readonly Part[] = [];
 export const drawParts = (id: number, near: Near): readonly Part[] => SHAPES[id]?.draw(near) ?? FULL;
 export const solidParts = (id: number, near: Near): readonly Part[] => (!BLOCKS[id].solid ? NONE : SHAPES[id] ? (SHAPES[id].solid ?? SHAPES[id].draw)(near) : FULL);
 export const aimParts = (id: number, near: Near): readonly Part[] => (SHAPES[id] ? (SHAPES[id].aim ?? SHAPES[id].draw)(near) : FULL);
 
-const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, tex?: number): Part => ({ b: [x0, y0, z0, x1, y1, z1], tex });
+export const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, tex?: number): Part => ({ b: [x0, y0, z0, x1, y1, z1], tex });
 /** Tourne une forme dessinée vers +x pour qu'elle regarde vers `d`. */
-const turned = (parts: readonly Part[], d: number): Part[] => parts.map(p => {
+export const turned = (parts: readonly Part[], d: number): Part[] => parts.map(p => {
   const [x0, y0, z0, x1, y1, z1] = p.b;
   return { ...p, b: d === 0 ? p.b : d === 1 ? [16 - x1, y0, 16 - z1, 16 - x0, y1, 16 - z0] : d === 2 ? [16 - z1, y0, x0, 16 - z0, y1, x1] : [z0, y0, 16 - x1, z1, y1, 16 - x0] };
 });
 /** Forme qui ne dépend pas des voisins : calculée une seule fois. */
-const fixed = (draw: readonly Part[], solid?: readonly Part[], aim?: readonly Part[]): Shape => ({ draw: () => draw, solid: solid && (() => solid), aim: aim && (() => aim) });
-const register = (id: number, s: Shape) => { SHAPES[id] = s; };
+export const fixed = (draw: readonly Part[], solid?: readonly Part[], aim?: readonly Part[]): Shape => ({ draw: () => draw, solid: solid && (() => solid), aim: aim && (() => aim) });
+export const register = (id: number, s: Shape) => { SHAPES[id] = s; };
 
 // ---- Escaliers : ils montent vers d, et forment un angle avec l'escalier de devant ou de derrière. ----
 const isStairs = (id: number) => id >= STAIRS && id < SLAB;
@@ -103,8 +107,11 @@ for (let d = 0; d < 4; d++) register(LADDER + d, fixed(turned(RUNGS, d), NONE, t
 // ---- Icône et objet en main ----
 const ALONE: Near = () => AIR, ROW: Near = d => (d < 2 ? FENCE : AIR);
 /** Boîtes à montrer dans la barre et dans la main, dans l'orientation la plus lisible. */
+const ITEMS = new Map<number, readonly Part[]>();
+export const registerItem = (id: number, parts: readonly Part[]) => { ITEMS.set(id, parts); };
 export function itemParts(id: number): readonly Part[] {
   if (!IS_SHAPED[id]) return FULL;
+  if (ITEMS.has(id)) return ITEMS.get(id)!;
   if (isStairs(id)) return drawParts(id + 1, ALONE);
   if (id === FENCE) return drawParts(id, ROW);
   if (id === GATE) return drawParts(GATE + 3, ALONE);

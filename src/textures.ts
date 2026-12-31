@@ -167,11 +167,32 @@ function build(): void {
   };
   paint(T.railStraight, (x, y) => track(x, y, x + 0.5, y / 8));
   paint(T.railCurve, (x, y) => track(x, y, Math.hypot(x + 0.5, y + 0.5), (Math.atan2(y + 0.5, x + 0.5) / (Math.PI / 2)) * 3));
+  // Flammes : une goutte qui danse, claire au cœur. Le bas de l'image est le bas de la flamme.
+  for (let f = 0; f < 4; f++) paint(T.flame + f, (x, y) => {
+    const a = (f / 4) * Math.PI * 2, h = y / (27 + 3 * Math.sin(a)), mid = 15.5 + Math.sin(a + y * 0.24) * 2.6 * h;
+    const lick = (cx: number, w: number, top: number) => { const t = y / top; return t >= 1 ? 9 : Math.abs(x - cx) / (w * Math.sin(Math.PI * Math.min(1, 0.28 + t * 0.72))); };
+    const q = Math.min(lick(mid, 10, 27 + 3 * Math.sin(a)), lick(mid - 7, 5.5, 14 + 4 * Math.sin(a + 2)), lick(mid + 7, 5.5, 15 + 4 * Math.sin(a + 4)));
+    if (q > 1) return [255, 140, 40, 0];
+    const core = Math.abs(x - mid) / 7 + h * 0.75;
+    return core < 0.45 ? [255, 250, 206] : core < 0.8 ? [255, 218, 92] : q < 0.72 ? [255, 164, 48] : [240, 102, 36];
+  });
+  const coal = cells(13, 6);
+  paint(T.ember, (x, y) => { const c = coal(x, y); return c.edge < 1.6 ? [255, 206, 92] : mix([236, 92, 30], [150, 44, 28], (c.id * 0.43) % 1); });
+  paint(T.ash, (x, y) => { const c = coal(x, y); return c.edge < 1.2 ? [52, 48, 52] : mix([84, 80, 82], [122, 116, 114], (c.id * 0.43) % 1); });
+  paint(T.iron, (x, y) => mul(mix([58, 62, 74], [84, 90, 104], step(n8(x, y) * 0.6 + n16(x, y) * 0.4, 4)), y % 16 === 0 ? 0.84 : 1));
+  paint(T.shade, (x, y) => mul(mix([244, 222, 170], [255, 242, 206], step(n8(x, y), 3)), x % 4 === 0 ? 0.93 : 1));
+  paint(T.lampGlass, (x, y) => mix([255, 250, 224], [255, 212, 128], Math.min(1, Math.hypot(x - 15.5, y - 14) / 13)));
+  paint(T.soot, (x, y) => mix([36, 30, 32], [66, 54, 52], step(n8(x, y) * 0.5 + n4(x, y) * 0.5, 4)));
   paint(T.railMetal, (x, y) => mix([168, 178, 194], [208, 216, 226], step(n8(x, y), 3)));
   HUES.forEach(({ color }, i) => {
     const base: RGB = [color >> 16, (color >> 8) & 255, color & 255];
     // Un peu de gris dans le noir, pour que le relief reste visible.
     const lit = (k: number): RGB => (k > 1 ? mix(base, [255, 255, 255], (k - 1) * 1.1) : mul(base, k));
+    // Bloc lumineux : un cadre fin autour d'un panneau plus clair au centre.
+    paint(T.light + i, (x, y) => {
+      const e = Math.min(x, y, S - 1 - x, S - 1 - y);
+      return e < 1 ? lit(0.72) : e < 2 ? lit(1.25) : lit(1.42 - Math.min(0.42, Math.hypot(x - 15.5, y - 15.5) / 46));
+    });
     // Laine : grosses mailles tricotées, en V.
     paint(T.wool + i, (x, y) => {
       const u = (x % 8) - 3.5, v = (((y - Math.abs(u) * 1.1) % 8) + 8) % 8, side = Math.abs(u);
@@ -209,14 +230,14 @@ export function blockIcon(id: number, size = 72): HTMLCanvasElement {
   out.width = out.height = size;
   const g = out.getContext('2d')!;
   g.imageSmoothingEnabled = false;
-  const face = (layer: number, shade: number) => {
+  const face = (layer: number, shade: number, clear = 90) => {
     const c = document.createElement('canvas');
     c.width = c.height = S;
     const q = c.getContext('2d')!, im = q.createImageData(S, S);
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
       const i = (layer * S * S + (S - 1 - y) * S + x) * 4, o = (y * S + x) * 4;
       for (let k = 0; k < 3; k++) im.data[o + k] = PIXELS[i + k] * shade;
-      im.data[o + 3] = Math.max(PIXELS[i + 3], 90);
+      im.data[o + 3] = Math.max(PIXELS[i + 3], clear);
     }
     q.putImageData(im, 0, 0);
     return c;
@@ -230,17 +251,19 @@ export function blockIcon(id: number, size = 72): HTMLCanvasElement {
     return out;
   }
   if (b.shaped) {
-    const parts = [...itemParts(id)], tall = Math.max(16, ...parts.map(p => p.b[4])) / 16, k = size * 0.44 / 16 / (tall > 1 ? 1.45 : 1), up = k * 1.09;
+    const parts = [...itemParts(id)], tall = Math.max(16, ...parts.map(p => p.b[4])) / 16, k = size * 0.44 / 16 / (tall > 2 ? 2.1 : tall > 1 ? 1.45 : 1), up = k * 1.09;
     // Projection du haut vers le bas : x part à droite, z à gauche, comme les blocs pleins.
     const at = (x: number, y: number, z: number): [number, number] => [size / 2 + (x - z) * k, size * 0.03 + (x + z) * k * 0.545 + (16 * tall - y) * up];
-    const images = new Map<string, HTMLCanvasElement>(), img = (layer: number, shade: number) => { const q = layer + '/' + shade; if (!images.has(q)) images.set(q, face(layer, shade)); return images.get(q)!; };
+    const images = new Map<string, HTMLCanvasElement>(), img = (layer: number, shade: number, clear: number) => { const q = layer + '/' + shade; if (!images.has(q)) images.set(q, face(layer, shade, clear)); return images.get(q)!; };
     // De la plus lointaine à la plus proche.
     parts.sort((p, q) => { const [a, c] = [p.b, q.b]; return a[3] <= c[0] || a[4] <= c[1] || a[5] <= c[2] ? -1 : c[3] <= a[0] || c[4] <= a[1] || c[5] <= a[2] ? 1 : a[0] + a[1] + a[2] - c[0] - c[1] - c[2]; });
-    for (const { b: [x0, y0, z0, x1, y1, z1], tex } of parts) {
+    for (const { b: [x0, y0, z0, x1, y1, z1], tex, glow, fit } of parts) {
       /** Image, zone de texture (colonne, ligne, largeur, hauteur en seizièmes), coin de départ et axes. */
       const side = (layer: number, shade: number, u: number, v: number, w: number, h: number, o: [number, number], a: [number, number], c: [number, number]) => {
+        if (w <= 0 || h <= 0) return;
         g.setTransform(a[0], a[1], c[0], c[1], o[0], o[1]);
-        g.drawImage(img(layer, shade), u * 2, v * 2, w * 2, h * 2, 0, 0, w, h);
+        const im = img(layer, glow ? 1 : shade, fit ? 0 : 90);
+        if (fit) g.drawImage(im, 0, 0, w, h); else g.drawImage(im, u * 2, v * 2, w * 2, h * 2, 0, 0, w, h);
       };
       const low = Math.floor(y0 / 16) * 16, row = 16 - Math.min(16, y1 - low), X: [number, number] = [k, k * 0.545], Z: [number, number] = [-k, k * 0.545], Y: [number, number] = [0, up];
       const zs = Math.max(0, z0), ze = Math.min(16, z1), xs = Math.max(0, x0), xe = Math.min(16, x1);

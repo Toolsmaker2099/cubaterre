@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { AIR, BLOCKS, GLOWS, IS_OPAQUE, IS_RAIL, IS_SHAPED, IS_WATER, RAIL, T, waterHeight, type Pass } from './blocks';
+import { AIR, BLOCKS, GLOWS, IS_OPAQUE, IS_RAIL, IS_SHAPED, IS_WATER, LIGHT, RAIL, T, waterHeight, type Pass } from './blocks';
 import { DX, DZ, isCurve, isSlope, railPoint, SHAPES } from './rails';
-import { drawParts, type Part } from './shapes';
+import { drawParts, isFlat, type Part } from './shapes';
 import { CS, H, idx } from './terrain';
-import { chunkKey, type Chunk, type World } from './world';
+import { chunkKey, type Chunk, type Lamp, type World } from './world';
 
 /** Faces d'un cube : normale, origine, axes u et v (u × v = normale), luminosité de l'orientation. */
 const FACES = [
@@ -18,10 +18,46 @@ const P = CS + 2, PP = P * P;
 const pad = new Uint16Array(PP * (H + 2)), tops = new Uint8Array(PP);
 const AO = [0.48, 0.66, 0.83, 1];
 export const LAMP_REACH = 9;
+const FAR = LAMP_REACH * LAMP_REACH;
+/** Lumière d'une lampe au carré de distance `q` (1 = contre elle, 0 = hors de portée). Une lampe faible compte comme plus lointaine. */
+export const lampAt = (q: number, dim: number): number => Math.max(0, 1 - Math.sqrt(q + dim) / LAMP_REACH);
+
+/**
+ * Lumière des lampes à chaque coin de case du morceau. C'est une transformée en distance, axe après axe :
+ * le coût ne dépend presque pas du nombre de lampes, donc un mur entier de blocs lumineux reste fluide.
+ */
+const L = CS + 1, LL = L * L, Z = CS + 2 * LAMP_REACH;
+const rowQ = new Float32Array(L * Z * H), rowT = new Uint8Array(L * Z * H), planeQ = new Float32Array(LL * H), planeT = new Uint8Array(LL * H);
+const lampQ = new Float32Array(LL * (H + 2)), lampT = new Uint8Array(LL * (H + 2)), lampV = new Float32Array(LL * (H + 2));
+function lightField(lamps: Lamp[], ox: number, oz: number, ny: number): boolean {
+  const levels: number[] = [], seen = new Uint8Array(H);
+  for (const [wx, wy, wz, tint, dim] of lamps) {
+    const x = wx - ox, y = Math.floor(wy), z = Math.floor(wz - oz) + LAMP_REACH;
+    if (z < 0 || z >= Z || x < -LAMP_REACH || x > CS + LAMP_REACH) continue;
+    if (!seen[y]) { seen[y] = 1; levels.push(y); rowQ.fill(FAR, y * L * Z, (y + 1) * L * Z); }
+    for (let i = 0, o = (y * Z + z) * L; i < L; i++, o++) { const q = (i - x) * (i - x) + dim; if (q < rowQ[o]) { rowQ[o] = q; rowT[o] = tint; } }
+  }
+  if (!levels.length) return false;
+  for (const y of levels) for (let z = 0; z < L; z++) for (let x = 0; x < L; x++) {
+    let best = FAR, tint = 0;
+    for (let k = 0; k < 2 * LAMP_REACH; k++) {
+      const o = (y * Z + z + k) * L + x, d = k + 0.5 - LAMP_REACH, q = rowQ[o] + d * d;
+      if (q < best) { best = q; tint = rowT[o]; }
+    }
+    planeQ[y * LL + z * L + x] = best; planeT[y * LL + z * L + x] = tint;
+  }
+  lampQ.fill(FAR, 0, ny * LL); lampT.fill(0, 0, ny * LL);
+  for (const l of levels) for (let y = Math.max(0, l - LAMP_REACH + 1); y < Math.min(ny, l + LAMP_REACH + 1); y++) {
+    const d = (y - l - 0.5) ** 2;
+    for (let i = 0, a = l * LL, b = y * LL; i < LL; i++, a++, b++) { const q = planeQ[a] + d; if (q < lampQ[b]) { lampQ[b] = q; lampT[b] = planeT[a]; } }
+  }
+  for (let i = 0; i < ny * LL; i++) lampV[i] = lampAt(lampQ[i], 0);
+  return true;
+}
 
 /** Position d'une texture : 128 = une case entière. */
 export const UV = 128;
-/** aData = couche, ombre, ciel, lampe ; aTex = u, v (deux octets libres pour la suite). */
+/** aData = couche, ombre, ciel, lampe ; aTex = u, v, couleur de la lampe (TINTS), éclat (1 = pleine lumière, 2 = flamme animée). */
 class Buf {
   pos = new Float32Array(4096 * 3); dat = new Uint8Array(4096 * 4); tex = new Uint8Array(4096 * 4); ind = new Uint32Array(6144); v = 0; i = 0;
   reset() { this.v = 0; this.i = 0; }
@@ -39,7 +75,7 @@ const bufs: Record<Pass, Buf> = { opaque: new Buf(), cutout: new Buf(), glass: n
 /** Construit la géométrie d'un morceau. Les huit voisins doivent déjà être générés. */
 export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeometry | null> {
   let maxY = 0;
-  const lamps: [number, number, number][] = [], ox = c.cx * CS, oz = c.cz * CS;
+  const lamps: Lamp[] = [], ox = c.cx * CS, oz = c.cz * CS;
   pad.fill(AIR);
   for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
     const n = world.chunks.get(chunkKey(c.cx + dx, c.cz + dz))!;
@@ -55,6 +91,17 @@ export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeom
     }
   }
   for (const k in bufs) bufs[k as Pass].reset();
+  const ny = Math.min(H, maxY + 1) + 1, bright = lightField(lamps, ox, oz, ny);
+  /** Lumière et couleur des lampes en un point du morceau ; entre deux coins de case, on fait la moyenne. */
+  let tone = 0;
+  const lampOf = (px: number, py: number, pz: number): number => {
+    if (!bright) { tone = 0; return 0; }
+    const x = Math.max(0, Math.min(CS, px)), y = Math.max(0, Math.min(ny - 1, py)), z = Math.max(0, Math.min(CS, pz));
+    const a = Math.min(CS - 1, Math.floor(x)), b = Math.min(ny - 2, Math.floor(y)), c = Math.min(CS - 1, Math.floor(z)), u = x - a, v = y - b, w = z - c, o = (b * L + c) * L + a;
+    tone = lampT[o + (u > 0.5 ? 1 : 0) + (w > 0.5 ? L : 0) + (v > 0.5 ? LL : 0)];
+    const row = (q: number) => lampV[q] * (1 - u) + lampV[q + 1] * u, side = (q: number) => row(q) * (1 - w) + row(q + L) * w;
+    return side(o) * (1 - v) + side(o + LL) * v;
+  };
 
   const sky = (i: number): number => {
     const y = Math.floor(i / PP) - 1, t = tops[i % PP];
@@ -79,12 +126,11 @@ export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeom
     const buf = bufs.cutout, base = buf.v;
     buf.room();
     p.forEach(([px, py, pz], k) => {
-      let lamp = 0;
-      for (const [lx, ly, lz] of lamps) lamp = Math.max(lamp, 1 - Math.hypot(px + ox - lx, py - ly, pz + oz - lz) / LAMP_REACH);
+      const lamp = lampOf(px, py, pz);
       buf.pos.set([px, py, pz], buf.v * 3);
       const c = (k + turn) & 3;
       buf.dat.set([layer, shade * 255, light * 255, lamp * 255], buf.v * 4);
-      buf.tex.set([c === 1 || c === 2 ? UV : 0, c >= 2 ? UV : 0], buf.v * 4);
+      buf.tex.set([c === 1 || c === 2 ? UV : 0, c >= 2 ? UV : 0, tone, 0], buf.v * 4);
       buf.v++;
     });
     for (const q of [0, 1, 2, 0, 2, 3]) buf.ind[buf.i++] = base + q;
@@ -92,8 +138,9 @@ export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeom
   /** Formes faites de boîtes. La texture suit la grille : les motifs continuent d'un bloc à l'autre. */
   const shape = (x: number, y: number, z: number, i: number, parts: readonly Part[]) => {
     const def = BLOCKS[pad[i]], buf = bufs[def.pass];
-    for (const { b, tex, glow } of parts) for (let f = 0; f < 6; f++) {
+    for (const { b, tex, glow = 0, fit } of parts) for (let f = 0; f < 6; f++) {
       const F = FACES[f], a = F.n[0] ? 0 : F.n[1] ? 1 : 2, up = F.n[a] > 0, side = b[up ? a + 3 : a], ni = i + F.n[0] + F.n[2] * P + F.n[1] * PP;
+      if (isFlat(b, a)) continue;
       if (side === (up ? 16 : 0) && (IS_OPAQUE[pad[ni]] || (f === 3 && y === 0))) continue;
       // Le haut d'une colonne est en plein ciel même si le bloc qui s'y trouve fait de l'ombre.
       const light = sky(Math.min(pad.length - 1, (f === 2 ? i : ni) + PP));
@@ -104,13 +151,12 @@ export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeom
         /** Coordonnée du coin sur chaque axe, en seizièmes. */
         const q = [0, 1, 2].map(e => (e === a ? side : (F.u[e] ? (F.u[e] > 0) === cu : (F.v[e] > 0) === cv) ? b[e + 3] : b[e]));
         const px = x + q[0] / 16, py = y + q[1] / 16, pz = z + q[2] / 16;
-        let lamp = glow ? 1 : 0;
-        if (!glow) for (const [lx, ly, lz] of lamps) lamp = Math.max(lamp, 1 - Math.hypot(px + ox - lx, py - ly, pz + oz - lz) / LAMP_REACH);
+        const lamp = glow ? 1 : lampOf(px, py, pz);
         // Position dans la face, depuis son origine et le long de ses axes.
         const uv = (axis: number[]) => axis.reduce((s, w, e) => s + w * (q[e] - F.o[e] * 16), 0) * (UV / 16);
         buf.pos.set([px, py, pz], buf.v * 3);
         buf.dat.set([tex ?? (f === 2 ? def.top : f === 3 ? def.bottom : def.side), F.s * 255, light * 255, lamp * 255], buf.v * 4);
-        buf.tex.set([Math.max(0, Math.min(UV, uv(F.u))), Math.max(0, Math.min(UV, uv(F.v)))], buf.v * 4);
+        buf.tex.set([fit ? (cu ? UV : 0) : Math.max(0, Math.min(UV, uv(F.u))), fit ? (cv ? UV : 0) : Math.max(0, Math.min(UV, uv(F.v))), tone, glow], buf.v * 4);
         buf.v++;
       }
       for (const q of [0, 1, 2, 0, 2, 3]) buf.ind[buf.i++] = base + q;
@@ -173,14 +219,10 @@ export function meshChunk(world: World, c: Chunk): Record<Pass, THREE.BufferGeom
         const px = x + F.o[0] + F.u[0] * cu + F.v[0] * cv, pz = z + F.o[2] + F.u[2] * cu + F.v[2] * cv;
         let py = y + F.o[1] + F.u[1] * cu + F.v[1] * cv;
         if (low && py > y) py = y + corner(i, px > x ? 1 : -1, pz > z ? 1 : -1);
-        let lamp = GLOWS[id] ? 1 : 0;
-        if (!lamp) for (const [lx, ly, lz] of lamps) {
-          const q = 1 - Math.hypot(px + ox - lx, py - ly, pz + oz - lz) / LAMP_REACH;
-          if (q > lamp) lamp = q;
-        }
+        const lamp = GLOWS[id] ? 1 : lampOf(px, py, pz);
         const p3 = buf.v * 3, p4 = buf.v * 4;
         buf.pos[p3] = px; buf.pos[p3 + 1] = py; buf.pos[p3 + 2] = pz;
-        buf.dat[p4] = layer; buf.tex[p4] = cu * UV; buf.tex[p4 + 1] = cv * UV;
+        buf.dat[p4] = layer; buf.tex[p4] = cu * UV; buf.tex[p4 + 1] = cv * UV; buf.tex[p4 + 2] = GLOWS[id] ? 0 : tone; buf.tex[p4 + 3] = id >= LIGHT && id < LIGHT + 12 ? 1 : 0;
         buf.dat[p4 + 1] = AO[ao[k]] * F.s * 255;
         buf.dat[p4 + 2] = (light / n) * 255;
         buf.dat[p4 + 3] = lamp * 255;

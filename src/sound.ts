@@ -44,3 +44,34 @@ export function whistle(): void {
     o.connect(g).connect(ctx.destination); o.start(t + at); o.stop(t + at + len);
   }
 }
+/** Crépitement d'un feu proche : quelques claquements secs. À appeler régulièrement. */
+export function crackle(distance: number): void {
+  if (!sound.on || !ctx || ctx.state !== 'running') return;
+  const vol = 0.13 / (1 + distance / 3);
+  for (let n = 1 + Math.floor(Math.random() * 3); n > 0; n--) {
+    const t = ctx.currentTime + Math.random() * 0.25, len = 0.012 + Math.random() * 0.03;
+    const b = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * len), ctx.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 3;
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    s.buffer = b; f.type = 'bandpass'; f.frequency.value = 1100 + Math.random() * 2600; f.Q.value = 1.2; g.gain.value = vol * (0.4 + Math.random());
+    s.connect(f).connect(g).connect(ctx.destination); s.start(t);
+  }
+}
+/** Petit bruit d'allumage (note montante) ou d'extinction (note descendante). */
+export function click(on: boolean): void {
+  if (!sound.on || !ctx || ctx.state !== 'running') return;
+  const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = 'triangle'; o.frequency.setValueAtTime(on ? 420 : 560, t); o.frequency.exponentialRampToValueAtTime(on ? 760 : 280, t + 0.07);
+  g.gain.setValueAtTime(0.12, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+  o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + 0.1);
+}
+/** Trois notes douces au réveil. */
+export function lullaby(): void {
+  if (!sound.on || !ctx || ctx.state !== 'running') return;
+  const t = ctx.currentTime;
+  [392, 494, 587].forEach((hz, i) => {
+    const o = ctx!.createOscillator(), g = ctx!.createGain(), at = t + i * 0.28;
+    o.type = 'sine'; o.frequency.value = hz; g.gain.setValueAtTime(0.0001, at); g.gain.linearRampToValueAtTime(0.1, at + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.9);
+    o.connect(g).connect(ctx!.destination); o.start(at); o.stop(at + 0.9);
+  });
+}

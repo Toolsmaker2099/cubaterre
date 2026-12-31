@@ -1,5 +1,6 @@
-import { AIR, BEDROCK, BLOCKS, CASTS_SHADE, GLOWS, IS_ITEM, IS_RAIL, IS_SHAPED, IS_SOLID, RAIL, WATER } from './blocks';
+import { AIR, BEDROCK, BLOCKS, CASTS_SHADE, DIM, GLOWS, IS_ITEM, IS_RAIL, IS_SHAPED, IS_SOLID, RAIL, TINT, WATER } from './blocks';
 import { DX, DZ } from './rails';
+import { isSign, tidy } from './objects';
 import { aimParts, solidParts, type Part } from './shapes';
 import { CS, H, idx, Terrain, type Kind } from './terrain';
 
@@ -12,9 +13,14 @@ export interface Chunk {
   cx: number; cz: number; data: Uint16Array;
   /** Pour chaque colonne : hauteur au-dessus de laquelle le ciel est visible. */
   top: Uint8Array;
-  /** Positions des blocs qui éclairent, en coordonnées du monde. */
-  lamps: [number, number, number][];
+  /** Blocs qui éclairent. */
+  lamps: Lamp[];
 }
+/** Milieu du bloc en coordonnées du monde, couleur (TINTS), affaiblissement (DIM), identifiant. */
+export type Lamp = [x: number, y: number, z: number, tint: number, dim: number, id: number];
+/** Texte d'un panneau, tel qu'il est sauvegardé. */
+export type SavedSign = [x: number, y: number, z: number, text: string];
+export type SignListener = (x: number, y: number, z: number, text: string, origin: EditOrigin) => void;
 export const chunkKey = (cx: number, cz: number) => (cx + 32768) * 65536 + (cz + 32768);
 export const mod = (n: number) => n & (CS - 1);
 export const toChunk = (n: number) => Math.floor(n) >> 4;
@@ -24,12 +30,16 @@ export class World {
   readonly chunks = new Map<number, Chunk>();
   /** Ce que les joueurs ont changé par rapport au relief d'origine : seule partie à sauvegarder. */
   readonly edits: Map<number, Map<number, number>>;
+  /** Textes des panneaux, par « x,y,z ». Passer par write() pour les changer. */
+  readonly signs = new Map<string, SavedSign>();
   private listeners: EditListener[] = [];
+  private writers: SignListener[] = [];
   private loaders: ((c: Chunk) => void)[] = [];
 
   constructor(readonly seed: number, edits = new Map<number, Map<number, number>>(), kind?: Kind) { this.terrain = new Terrain(seed, kind); this.edits = edits; }
 
   onEdit(fn: EditListener): void { this.listeners.push(fn); }
+  onWrite(fn: SignListener): void { this.writers.push(fn); }
   onLoad(fn: (c: Chunk) => void): void { this.loaders.push(fn); }
 
   /**
@@ -47,9 +57,22 @@ export class World {
     m.set(i, id);
     const c = this.chunks.get(key);
     if (c) { c.data[i] = id; this.column(c, i % (CS * CS)); if (GLOWS[id] || GLOWS[before]) this.lamps(c); }
+    if (isSign(before) && !isSign(id)) this.signs.delete(`${x},${y},${z}`);
     for (const fn of this.listeners) fn(edit, before, origin);
     return true;
   }
+  /** Seul point d'entrée pour le texte d'un panneau, comme apply() pour les blocs. */
+  write(x: number, y: number, z: number, text: string, origin: EditOrigin = 'local'): void {
+    const t = tidy(text), key = `${x},${y},${z}`;
+    if (!isSign(this.get(x, y, z)) || (this.signs.get(key)?.[3] ?? '') === t) return;
+    if (t) this.signs.set(key, [x, y, z, t]); else this.signs.delete(key);
+    for (const fn of this.writers) fn(x, y, z, t, origin);
+  }
+  /** Reprend les textes d'une sauvegarde. */
+  loadSigns(list: SavedSign[] | undefined): void {
+    for (const q of Array.isArray(list) ? list : []) if (Array.isArray(q) && typeof q[3] === 'string' && q.slice(0, 3).every(Number.isInteger)) this.signs.set(`${q[0]},${q[1]},${q[2]}`, [q[0], q[1], q[2], tidy(q[3])]);
+  }
+  saveSigns(): SavedSign[] { return [...this.signs.values()]; }
 
   get(x: number, y: number, z: number): number {
     if (y < 0) return BEDROCK;
@@ -114,7 +137,7 @@ export class World {
     c.lamps = [];
     // Les lumières ne viennent que des joueurs : inutile de parcourir tout le morceau.
     this.edits.get(chunkKey(c.cx, c.cz))?.forEach((id, i) => {
-      if (GLOWS[id]) c.lamps.push([c.cx * CS + (i % CS) + 0.5, Math.floor(i / (CS * CS)) + 0.5, c.cz * CS + (Math.floor(i / CS) % CS) + 0.5]);
+      if (GLOWS[id]) c.lamps.push([c.cx * CS + (i % CS) + 0.5, Math.floor(i / (CS * CS)) + 0.5, c.cz * CS + (Math.floor(i / CS) % CS) + 0.5, TINT[id], DIM[id], id]);
     });
   }
 

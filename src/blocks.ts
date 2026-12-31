@@ -21,8 +21,28 @@ export const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, COBBLE = 4, SAND = 5, SNOW
   /** + d (côté des gonds) + 4 si en haut de la case + 8 si ouverte. */
   TRAPDOOR = 161,
   /** + d (côté du mur). */
-  LADDER = 177;
-  // Prochains identifiants libres : 181 à 199, puis dès 210 (200 à 209 réservés aux explosifs). Les morceaux sont en 16 bits, donc rien n'oblige à s'arrêter à 255.
+  LADDER = 177,
+  /** Lumières et objets (voir objects.ts). Torche : + 0 au sol, ou + 1 + d (côté du mur) ; + 5 si éteinte. */
+  TORCH = 181,
+  /** + nombre de bougies - 1 ; + 4 si éteintes. */
+  CANDLE = 191,
+  /** + 8 × couleur (voir BEDS) + d (des pieds vers la tête) + 4 pour la moitié de la tête. */
+  BED = 210,
+  /** + d (vers où il est tourné) + 4 s'il est au mur. Le texte est rangé à part : `World.signs`. */
+  SIGN = 250,
+  /** + 1 si éteint. */
+  CAMPFIRE = 258,
+  /** + d (côté ouvert) + 4 si éteinte. */
+  HEARTH = 260, FLUE = 268,
+  /** + 1 si éteint. */
+  BRAZIER = 269, TABLE_LAMP = 271, HANGING_LAMP = 273,
+  /** + 0 pied, 1 milieu, 2 lampe ; + 3 si éteint. */
+  POST = 275,
+  /** + d (côté du mur). */
+  GARLAND = 281,
+  /** Douze teintes, dans l'ordre de HUES. */
+  LIGHT = 285;
+  // Prochains identifiants libres : 199, 297 à 299, puis dès 340 (200 à 209 réservés aux explosifs, 300 à 339 aux aiguillages). Les morceaux sont en 16 bits.
 
 /** Les douze teintes : nom, accord au masculin et au féminin, couleur. L'ordre est enregistré dans les sauvegardes. */
 export const HUES: { m: string; f: string; color: number }[] = [
@@ -42,8 +62,12 @@ export const T = {
   /** Douze couches chacune, dans l'ordre de HUES. */
   wool: 21, concrete: 33, stained: 45,
   timber: 57, door: 58, trapdoor: 59,
+  /** Quatre images de flamme à la suite : c'est le shader qui les fait défiler. */
+  flame: 60, ember: 64, ash: 65, iron: 66, shade: 67, lampGlass: 68, soot: 69,
+  /** Douze couches, dans l'ordre de HUES. */
+  light: 70,
 } as const;
-export const LAYERS = 60;
+export const LAYERS = 82;
 
 export type Pass = 'opaque' | 'cutout' | 'glass' | 'water';
 export interface BlockDef {
@@ -64,7 +88,17 @@ export interface BlockDef {
   shade?: boolean;
   /** Éclaire autour de lui. */
   glow?: boolean;
+  /** Couleur de sa lumière dans TINTS ; par défaut 0, la lumière chaude. */
+  tint?: number;
+  /** Rend la lumière plus faible : de 0 (portée entière) à 60. */
+  dim?: number;
 }
+/** Couleurs de lumière : 0 = feu et lampes, puis une par teinte de HUES. */
+export const TINTS: [number, number, number][] = [[1, 0.74, 0.42], ...HUES.map(({ color, m }): [number, number, number] => {
+  if (m === 'noir') return [0.42, 0.34, 0.62];
+  const c = [color >> 16, (color >> 8) & 255, color & 255], top = Math.max(...c), low = m === 'blanc' || m === 'gris' ? 0 : Math.min(...c) * 0.6;
+  return c.map(v => (v - low) / (top - low)) as [number, number, number];
+})];
 const def = (name: string, top: number, side: number, bottom: number, color: number, pass: Pass = 'opaque'): BlockDef =>
   ({ name, top, side, bottom, color, pass, solid: pass !== 'water', opaque: pass === 'opaque' });
 
@@ -115,6 +149,23 @@ shaped(DOOR, 32, 'Porte', T.door, 0xb67a4c, () => ({ pass: 'cutout' }));
 shaped(TRAPDOOR, 16, 'Trappe', T.trapdoor, 0xb67a4c, i => ({ pass: 'cutout', shade: i < 8, floor: (i & 12) === 4 }));
 shaped(LADDER, 4, 'Échelle', T.timber, 0xa8733f, () => ({ solid: false }));
 
+/** Couleurs des lits, en numéros de HUES. L'ordre fait partie des identifiants. */
+export const BEDS = [4, 6, 7, 9, 11];
+const CUT = { pass: 'cutout' as const }, THIN = { ...CUT, solid: false };
+shaped(TORCH, 10, 'Torche', T.timber, 0xa8733f, i => ({ ...THIN, glow: i < 5, dim: 4 }));
+shaped(CANDLE, 8, 'Bougie', T.concrete, 0xeeece4, i => ({ ...THIN, glow: i < 4, dim: [38, 28, 20, 14][i & 3] }));
+BEDS.forEach((h, i) => shaped(BED + 8 * i, 8, `Lit ${HUES[h].m}`, T.wool + h, HUES[h].color));
+shaped(SIGN, 8, 'Panneau', T.planks, 0xd09a5c, () => ({ solid: false }));
+shaped(CAMPFIRE, 2, 'Feu de camp', T.logSide, 0x6e4a34, i => ({ ...CUT, glow: !i }));
+shaped(HEARTH, 8, 'Cheminée', T.bricks, 0xc65f44, i => ({ ...CUT, glow: i < 4, floor: true, shade: true }));
+shaped(FLUE, 1, 'Conduit de cheminée', T.bricks, 0xc65f44, () => ({ shade: true }));
+shaped(BRAZIER, 2, 'Brasero', T.iron, 0x4a4d57, i => ({ ...CUT, glow: !i }));
+shaped(TABLE_LAMP, 2, 'Lampe à poser', T.shade, 0xf0dfb8, i => ({ solid: false, glow: !i, dim: 6 }));
+shaped(HANGING_LAMP, 2, 'Lampe suspendue', T.iron, 0x4a4d57, i => ({ solid: false, glow: !i }));
+shaped(POST, 6, 'Lampadaire', T.iron, 0x4a4d57, i => ({ glow: i === 2 }));
+shaped(GARLAND, 4, 'Guirlande', T.timber, 0x4f9d45, () => ({ solid: false, glow: true, dim: 24 }));
+HUES.forEach(({ m, color }, i) => { BLOCKS[LIGHT + i] = { ...def(`Bloc lumineux ${m}`, T.light + i, T.light + i, T.light + i, color), glow: true, tint: i + 1 }; });
+
 /** Matière à choisir avant sa variante. `short` : nom de chaque variante sous sa case. */
 export interface Family { name: string; ids: number[]; short: string[] }
 /** Onglet de la bibliothèque : des blocs simples, puis des familles s'il y en a. */
@@ -130,8 +181,13 @@ export const LIBRARY: Tab[] = [
     { name: 'Demi-blocs', ids: MATERIALS.map((_, k) => SLAB + 2 * k), short: MATTER },
     { name: 'Portes', ids: [DOOR, TRAPDOOR, GATE, FENCE, LADDER], short: ['Porte', 'Trappe', 'Portillon', 'Barrière', 'Échelle'] },
   ] },
-  { name: 'Couleurs', ids: [], families: [hues('Laine', WOOL, 'f'), hues('Béton', CONCRETE, 'm'), hues('Verre coloré', STAINED, 'm')] },
-  { name: 'Objets', ids: [LANTERN, TNT, RAIL, TRAIN, WAGON] },
+  { name: 'Couleurs', ids: [], families: [hues('Laine', WOOL, 'f'), hues('Béton', CONCRETE, 'm'), hues('Verre coloré', STAINED, 'm'), hues('Lumineux', LIGHT, 'm')] },
+  { name: 'Objets', ids: [], families: [
+    { name: 'Divers', ids: [TNT, RAIL, TRAIN, WAGON, SIGN], short: ['TNT', 'Rail', 'Locomotive', 'Wagon', 'Panneau'] },
+    { name: 'Lumières', ids: [TORCH, LANTERN, CANDLE, TABLE_LAMP, HANGING_LAMP, POST, GARLAND], short: ['Torche', 'Lanterne', 'Bougie', 'Lampe à poser', 'Lampe suspendue', 'Lampadaire', 'Guirlande'] },
+    { name: 'Feux', ids: [CAMPFIRE, HEARTH, FLUE, BRAZIER], short: ['Feu de camp', 'Cheminée', 'Conduit', 'Brasero'] },
+    { name: 'Lits', ids: BEDS.map((_, i) => BED + 8 * i), short: BEDS.map(h => cap(HUES[h].m)) },
+  ] },
 ];
 /** Tout ce que le joueur peut mettre dans sa barre. */
 export const OFFERED = new Set(LIBRARY.flatMap(t => [...t.ids, ...(t.families ?? []).flatMap(f => f.ids)]));
@@ -155,6 +211,12 @@ export const IS_RAIL = table(b => b === rail);
 export const IS_SHAPED = table(b => b.shaped);
 export const IS_FLOOR = table(b => b.floor ?? (b.solid && !b.shaped));
 export const GLOWS = table(b => b.glow);
+/** Lumière chaude ou colorée, et affaiblissement (voir mesher.ts). */
+export const TINT = Uint8Array.from(BLOCKS, b => b?.tint ?? 0), DIM = Uint8Array.from(BLOCKS, b => b?.dim ?? 0);
+/** Le même objet allumé ou éteint ; 0 si on ne peut pas l'éteindre. */
+export const SWITCH = new Uint16Array(BLOCKS.length);
+for (const [from, n] of [[TORCH, 5], [CANDLE, 4], [CAMPFIRE, 1], [HEARTH, 4], [BRAZIER, 1], [TABLE_LAMP, 1], [HANGING_LAMP, 1], [POST, 3]])
+  for (let i = 0; i < n; i++) { SWITCH[from + i] = from + i + n; SWITCH[from + i + n] = from + i; }
 /** Case libre pour un nouveau bloc. */
 export const IS_FREE = table((b, id) => id === AIR || b.pass === 'water');
 /** 8 pour une source, 7 à 1 pour l'eau courante, 0 sinon. */
