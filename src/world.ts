@@ -1,7 +1,7 @@
 import { AIR, BEDROCK, BLOCKS, CASTS_SHADE, DIM, GLOWS, IS_ITEM, IS_RAIL, IS_SHAPED, IS_SOLID, TINT, WATER } from './blocks';
 import { History } from './history';
 import { DX, DZ, isSwitch, routesOf, signalBoxes } from './rails';
-import { hasText, tidy } from './objects';
+import { keepsNote, tidy } from './objects';
 import { aimParts, solidParts, type Part } from './shapes';
 import { CS, H, idx, Terrain, type Kind } from './terrain';
 
@@ -64,7 +64,7 @@ export class World {
     const c = this.chunks.get(key);
     if (c) { c.data[i] = id; this.column(c, i % (CS * CS)); if (GLOWS[id] || GLOWS[before]) this.lamps(c); }
     if (origin === 'local') this.history.record(x, y, z, before, id); else this.history.release(x, y, z);
-    const at = `${x},${y},${z}`, text = hasText(before) && !hasText(id) ? this.signs.get(at)?.[3] : undefined;
+    const at = `${x},${y},${z}`, text = keepsNote(before) && !keepsNote(id) ? this.signs.get(at)?.[3] : undefined;
     if (text) {
       this.signs.delete(at);
       // Annuler remet le panneau, puis son texte.
@@ -77,7 +77,7 @@ export class World {
   write(x: number, y: number, z: number, text: string, origin: EditOrigin = 'local'): void {
     const t = tidy(text), key = `${x},${y},${z}`;
     const c = this.chunks.get(chunkKey(x >> 4, z >> 4)), id = c || y >= H ? this.get(x, y, z) : this.edits.get(chunkKey(x >> 4, z >> 4))?.get(idx(mod(x), y, mod(z))) ?? AIR;
-    if (!hasText(id) || (this.signs.get(key)?.[3] ?? '') === t) return;
+    if (!keepsNote(id) || (this.signs.get(key)?.[3] ?? '') === t) return;
     const was = this.signs.get(key)?.[3] ?? '';
     if (t) this.signs.set(key, [x, y, z, t]); else this.signs.delete(key);
     if (origin === 'local') this.history.also({ undo: () => this.write(x, y, z, was), redo: () => this.write(x, y, z, t) });
@@ -89,6 +89,8 @@ export class World {
   }
   saveSigns(): SavedSign[] { return [...this.signs.values()]; }
 
+  /** Bloc de cette case, même si son morceau n'est pas chargé : dans ce cas, seuls les changements des joueurs sont connus. */
+  peek(x: number, y: number, z: number): number { const k = chunkKey(x >> 4, z >> 4); return this.chunks.has(k) ? this.get(x, y, z) : this.edits.get(k)?.get(idx(mod(x), y, mod(z))) ?? AIR; }
   /** Bloc du terrain d'origine, avant tout changement. */
   original(x: number, y: number, z: number): number {
     const key = chunkKey(x >> 4, z >> 4);

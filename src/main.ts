@@ -1,18 +1,20 @@
 import './fonts.css';
 import './style.css';
 import * as THREE from 'three';
-import { AIR, BED, BEDROCK, BEDS, BLOCKS, BOMBS, BRAZIER, CAMPFIRE, CANDLE, craterWidth, CROSS, DOOR, DRILL, FLUE, GATE, HEARTH, IS_FREE, IS_RAIL, itemOf, KEG, LADDER, MEGA, PLACE, POST, RAIL, SIGN, SUPER, SWITCH, TABLE_LAMP, TNT, TOGGLE, TORCH, TRAIN, TRAPDOOR, TURBO, WAGON, WATER } from './blocks';
+import { AIR, BED, BEDROCK, BEDS, BLOCKS, BOMBS, AND, BARRIER, BELL, BRIDGE, BRAZIER, BUTTON, CABLE, CAMPFIRE, CANDLE, craterWidth, CROSS, DELAYS, DETECTOR, DOOR, DRILL, FLUE, GATE, HEARTH, IS_ACTIVE, IS_FREE, IS_RAIL, IS_SOURCE, itemOf, KEG, LADDER, LEVER, LIFT, MEGA, OR, PLACE, PLATE, POST, RAIL, SIGN, SIGNAL, SUPER, SWITCH, TABLE_LAMP, TIMER, TNT, TOGGLE, TORCH, TRAIN, TRAPDOOR, TURBO, WAGON, WATER } from './blocks';
+import { Circuit } from './circuit';
 import { Drill, WAYS } from './drill';
 import { Fluid } from './fluid';
 import { Hotbar } from './hotbar';
 import { Input, type Actions } from './input';
 import { bedPair, flip, flueTop, hasText, isBed, isFire, isLit, isSign, placeName, planObject, touchLight, watchObjects } from './objects';
+import { anchor, isBarrier, isBell, isBridge, isButton, isCommand, isDown, isLever, isLift, isLogic, isSignal, isTarget, isTimer, planMachine, reserved, watchMachines } from './machines';
 import { WorldMap } from './map';
 import { EYE, Player } from './player';
 import { keepStorage, setupPwa } from './pwa';
 import { convertRail, flipped, isSwitch, placeJunction, placeRail, watchRails } from './rails';
 import { canOpen, isOpen, plan, solidParts, toggle, watchShapes, type Placed } from './shapes';
-import { boom, chuff, clack, click, crackle, lullaby, sound, thud, unlockSound, whistle, whoosh } from './sound';
+import { boom, chuff, clack, click, crackle, ding, lullaby, rumble, sound, thud, unlockSound, whistle, whoosh } from './sound';
 import { SignEditor } from './signeditor';
 import { CharacterScreen } from './character';
 import { Cloud } from './cloud';
@@ -24,7 +26,7 @@ import { CS, H, isKind, type Kind } from './terrain';
 import { Explosives } from './tnt';
 import { isCar, Trains, wrapAngle, type Ahead, type Car } from './trains';
 import { WorldView, type Eyes, type TimeOfDay } from './view';
-import { chunkKey, World } from './world';
+import { chunkKey, World, type Vec } from './world';
 import { WorldsMenu } from './worldsmenu';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -131,19 +133,24 @@ async function boot(): Promise<void> {
     Object.assign(player, { x: 0.5, y: H, z: 0.5, vx: 0, vy: 0, vz: 0 });
   };
   /** Le joueur dort : temps écoulé, et place du personnage couché (pieds, direction de la tête). */
+  /** Commande choisie avec l'outil Câble. */
+  let wiring: Vec | null = null;
+  /** Joueurs à pied, celui-ci et les autres. */
+  const bodies = () => { const now = performance.now(); return [...(ride ? [] : [{ x: player.x, y: player.y, z: player.z, ground: !player.flying }]), ...[...party.mates.values()].filter(m => m.here && !m.car).map(m => { const p = m.pose(now); return { x: p.x, y: p.y, z: p.z, ground: !p.flying }; })]; };
   let asleep: { t: number; x: number; y: number; z: number; d: number } | null = null;
-  let fluid!: Fluid, tnt!: Explosives, trains!: Trains, railnet!: RailNet, shake = 0;
+  let fluid!: Fluid, circuit!: Circuit, tnt!: Explosives, trains!: Trains, railnet!: RailNet, shake = 0;
   /** Voiture dans laquelle le joueur est monté, et rotation de la voie que la vue doit encore suivre. */
   let ride: Car | null = null, rideYaw = 0, turnLeft = 0, puffAt = 0;
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const enter = (w: World) => {
-    world = w; player.world = w; view.setWorld(w); watch(w); fluid = new Fluid(w); watchRails(w); watchShapes(w); watchObjects(w); ride = null; asleep = null;
+    world = w; player.world = w; view.setWorld(w); watch(w); fluid = new Fluid(w); watchRails(w); watchShapes(w); watchObjects(w); watchMachines(w); ride = null; wiring = null; asleep = null;
     w.onWrite(() => { hasEdit(); view.signs.refresh(); });
     trains = new Trains(w, {
       lost: (at, kind) => { view.burst(at.x - 0.5, at.y, at.z - 0.5, BLOCKS[kind].color); thud('break'); },
       coupled: () => thud('place'), bump: v => { if (v > 4) thud('break'); },
       turbo: at => { view.burst(at.x - 0.5, at.y, at.z - 0.5, BLOCKS[TURBO].color); whoosh(Math.hypot(at.x - player.x, at.y - player.y, at.z - player.z)); },
       shown: (cx, cz) => view.shows(cx, cz),
+      sensed: at => circuit.press(at),
       switched: at => clack(Math.hypot(at.x - player.x, at.y - player.y, at.z - player.z)),
     });
     railnet = new RailNet(trains, { gone: (at, kind) => { view.burst(at.x - 0.5, at.y, at.z - 0.5, BLOCKS[kind].color); if (Math.hypot(at.x - player.x, at.y - player.y, at.z - player.z) < 20) thud('break'); } });
@@ -153,7 +160,17 @@ async function boot(): Promise<void> {
       player.blast(at.x, at.y, at.z, 9 * power);
       if (!calm) shake = Math.max(shake, Math.min(1.6, (6 * power) / (d + 3)));
     });
-    w.history.cancel = s => tnt.cancel(s);
+    circuit = new Circuit(w, {
+      stands: p => bodies().some(b => (b.ground && Math.floor(b.x) === p.x && Math.floor(b.y + 0.05) === p.y && Math.floor(b.z) === p.z)),
+      under: (x, z, y) => bodies().some(b => b.x > x - 0.3 && b.x < x + 1.3 && b.z > z - 0.3 && b.z < z + 1.3 && b.y < y - 0.05 && b.y + 1.8 > y),
+      busy: p => trains.busy(p.x, p.y, p.z),
+      light: p => { if (!current.room || party.mayBlast()) tnt.light(p.x, p.y, p.z); },
+      carried: (x, z, top) => { if (!ride && !player.flying && player.x > x - 0.3 && player.x < x + 1.3 && player.z > z - 0.3 && player.z < z + 1.3 && Math.abs(player.y - top) < 0.62 && player.vy <= 0.1) player.carry(top); },
+      moved: () => { if (ready && !ride && !player.fits(player.x, player.y, player.z) && !player.makeRoom()) player.unstick(); },
+      noise: (what, p) => { const d = Math.hypot(p.x - player.x, p.y - player.y, p.z - player.z); if (what === 'bell') ding(d); else if (what === 'heavy') rumble(d); else if (d < 16) click(IS_ACTIVE[w.get(p.x, p.y, p.z)] === 1); },
+    });
+    // Les deux doivent être arrêtés, même si le premier n'avait rien en cours.
+    w.history.cancel = s => [tnt.cancel(s), circuit.cancel(s)].some(Boolean);
   };
   const settle = (o: Opened | null) => {
     enter(world); joining = '';
@@ -340,6 +357,37 @@ async function boot(): Promise<void> {
     for (const c of list) near = Math.min(near, Math.hypot(c.x - player.x, c.y - player.y, c.z - player.z));
     if (near > 24 && near < Infinity) toast(`Coup ${back ? 'annulé' : 'rétabli'} à ${Math.round(near)} blocs d'ici.`);
   };
+  // ---- Outil Câble ----
+  const nameAt = (p: Vec) => BLOCKS[world.get(p.x, p.y, p.z)].name;
+  const mayWire = (p: Vec) => !current.room || party.mayWrite(p.x, p.y, p.z);
+  /** Choisit une commande, ou relie la commande choisie à l'objet touché. */
+  const wire = (hit: Vec & { id: number }) => {
+    const p = { x: hit.x, y: hit.y, z: hit.z }, a = anchor(world, p), same = wiring && wiring.x === p.x && wiring.y === p.y && wiring.z === p.z;
+    if (wiring && !IS_SOURCE[world.peek(wiring.x, wiring.y, wiring.z)]) wiring = null;
+    if (same) { wiring = null; toast('Câble rangé. Touche une commande pour en tirer un autre.'); return; }
+    if (isCommand(hit.id) || (!wiring && isLogic(hit.id))) {
+      if (!mayWire(p)) return;
+      wiring = p; click(true); toast(`${nameAt(p)} : touche maintenant l'objet à relier.`);
+      return;
+    }
+    if (!isTarget(hit.id)) { toast(wiring ? 'Cet objet ne se commande pas.' : 'Touche d\'abord une commande : levier, bouton, plaque ou rail détecteur.'); return; }
+    if (!wiring) { toast(`${nameAt(a)} : touche d'abord la commande, puis cet objet.`); return; }
+    const from = nameAt(wiring), to = nameAt(a), done = circuit.connect(wiring, a);
+    if (done === 'far') toast('Trop loin : un câble mesure 64 blocs au plus.');
+    else if (done === 'full') toast('Cette commande a déjà trop de câbles. Passe par un bloc OU pour en relier d\'autres.');
+    else if (done !== 'no') {
+      thud(done === 'on' ? 'place' : 'break');
+      // Un bloc logique relié devient la commande suivante ; un levier peut encore être relié à d'autres objets.
+      const next = done === 'on' && isLogic(hit.id) && mayWire(p);
+      if (next) wiring = p;
+      toast(done === 'off' ? `Câble enlevé entre ${from} et ${to}.` : next ? `${from} relié à ${to}. Touche maintenant ce que ${to} doit commander, ou une autre commande.` : `${from} relié à ${to}. Touche un autre objet pour le relier aussi.`);
+    }
+  };
+  /** Actionne un mécanisme à la main. */
+  const operate = (p: Vec, id: number) => {
+    if (!circuit.use(p)) return;
+    if (isTimer(id)) { click(true); toast(`Minuterie : ${DELAYS[(world.get(p.x, p.y, p.z) - TIMER) % 6]} s`); }
+  };
   /** Zoom visé : gardé d'une partie à l'autre en vue extérieure, remis à 1 dans les yeux. `zoom` le rejoint en douceur. */
   let scope = 1, zoom = prefs.zoom, zoomTimer = 0;
   const zoomGoal = () => (prefs.eyes === 'yeux' ? scope : prefs.zoom);
@@ -352,7 +400,7 @@ async function boot(): Promise<void> {
   const setEyes = (e: Eyes) => { prefs.eyes = e; document.body.classList.toggle('front', e === 'face'); };
   setEyes(prefs.eyes);
   // Après être monté ou avoir posé une voiture, garder le bouton enfoncé ne doit plus rien poser.
-  let lastPlace = 0, spent = false;
+  let lastPlace = 0, spent = false, lastCut = 0;
   /** La foreuse creuse devant le personnage, quel que soit le geste : clic, doigt ou bouton. */
   const dig = () => {
     const now = performance.now(), s = drill.aim(world, player, now);
@@ -383,7 +431,19 @@ async function boot(): Promise<void> {
       return;
     }
     if (held === DRILL && kind === 'place') { dig(); return; }
-    if (!hit) return;
+    if (!hit) { if (held === CABLE && wiring && kind === 'break') { wiring = null; toast('Câble rangé.'); } return; }
+    if (held === CABLE && kind !== 'pick') {
+      spent = true;
+      const now = performance.now(), again = now - lastCut < 400;
+      if (kind !== 'break') { wire(hit); return; }
+      lastCut = now;
+      if (again) return;
+      if (!isTarget(hit.id) && !IS_SOURCE[hit.id]) { wiring = null; return; }
+      const n = circuit.cut(hit, mayWire);
+      if (n) thud('break');
+      toast(n ? `${n} câble${n > 1 ? 's' : ''} enlevé${n > 1 ? 's' : ''}.` : 'Aucun câble ici. Pour casser l\'objet, prends un bloc en main.');
+      return;
+    }
     // Toucher une TNT l'allume ; les explosifs plus forts attendent le bouton Allumer ou la touche E.
     if (hit.id in BOMBS && (kind === 'light' || (kind === 'place' && hit.id === TNT && held !== TNT))) { if (current.room && !party.mayBlast()) { spent = true; return; } tnt.light(hit.x, hit.y, hit.z); thud('place'); return; }
     if ((kind === 'light' || kind === 'place') && canOpen(hit.id)) { spent = true; useDoor(hit.x, hit.y, hit.z); return; }
@@ -393,6 +453,8 @@ async function boot(): Promise<void> {
       if (kind === 'light' ? TOGGLE[hit.id] : touchLight(hit, held)) { spent = true; if (applyAll(flip(world, hit.x, hit.y, hit.z))) click(!isLit(hit.id)); return; }
     }
     if (isSwitch(hit.id) && (kind === 'light' || (kind === 'place' && !isCar(held)))) { spent = true; flipSwitch(hit.x, hit.y, hit.z); return; }
+    // Un pont, une barrière et un feu servent aussi d'appui pour construire : il faut le bouton ou la touche E.
+    if ((kind === 'light' && (isBridge(hit.id) || isBarrier(hit.id) || isSignal(hit.id))) || ((kind === 'light' || kind === 'place') && held !== itemOf(hit.id) && (isLever(hit.id) || isButton(hit.id) || isBell(hit.id) || isTimer(hit.id) || isLift(hit.id)))) { spent = true; operate(hit, hit.id); return; }
     if (kind === 'light') return;
     if (kind === 'pick') { hotbar.take(itemOf(hit.id)); return; }
     if (kind === 'break') {
@@ -422,21 +484,22 @@ async function boot(): Promise<void> {
       return;
     }
     // Un rail turbo se pose aussi sur un rail déjà là, et un rail ordinaire l'enlève : la forme ne change pas.
-    if ((held === RAIL || held === TURBO) && convertRail(world, hit.x, hit.y, hit.z, held)) { thud('place'); return; }
+    if ((held === RAIL || held === TURBO || held === DETECTOR) && convertRail(world, hit.x, hit.y, hit.z, held)) { thud('place'); return; }
     if (IS_RAIL[world.get(x, y, z)]) return;
-    if (held === RAIL || held === TURBO) {
+    if (held === RAIL || held === TURBO || held === DETECTOR) {
       if (!IS_FREE[world.get(x, y, z)]) return;
       if (placeRail(world, x, y, z, player.yaw, held)) thud('place'); else toast('Un rail se pose sur un bloc solide.');
       return;
     }
     if (held === WATER) { if (IS_FREE[world.get(x, y, z)] && world.apply({ x, y, z, id: held })) thud('place'); return; }
     const free = (a: number, b: number, c: number) => b < H && IS_FREE[world.get(a, b, c)] === 1;
-    const list = planObject(world, held, hit, player.yaw, free) ?? plan(world, held, hit, player.yaw, free);
+    if (reserved(world.get(x, y, z))) { toast('Cette place est gardée pour le pont-levis ou la barrière.'); return; }
+    const list = planMachine(world, held, hit, player.yaw, free) ?? planObject(world, held, hit, player.yaw, free) ?? plan(world, held, hit, player.yaw, free);
     if (typeof list === 'string') { toast(list); return; }
     if (list.some(touches) || list.some(b => BLOCKS[b.id].solid && someone(b)) || !applyAll(list)) return;
     thud('place');
     // Garder le doigt appuyé ne doit pas ouvrir la porte qu'on vient de poser.
-    if (canOpen(held) || TOGGLE[held] || isBed(held)) spent = true;
+    if (canOpen(held) || TOGGLE[held] || isBed(held) || held >= LEVER) spent = true;
     if (hasText(held) && world.get(list[0].x, list[0].y, list[0].z) === list[0].id) { spent = true; editSign(list[0].x, list[0].y, list[0].z); }
   };
   const input = new Input(canvas, {
@@ -502,6 +565,22 @@ async function boot(): Promise<void> {
   const open = () => (input.touch ? 'Touche-la pour l\'ouvrir ou la fermer.' : 'Clic droit ou E pour ouvrir et fermer.');
   Object.assign(tips, { [DOOR]: open, [TRAPDOOR]: open, [GATE]: () => open().replace('Touche-la', 'Touche-le').replace('l\'ouvrir ou la fermer', 'l\'ouvrir ou le fermer'),
     [LADDER]: () => 'Pose l\'échelle contre un mur, puis avance vers le mur pour grimper.' });
+  const link = 'Prends le Câble pour choisir ce qu\'il commande.', hand = () => (input.touch ? 'touche-le' : 'clic droit ou E');
+  Object.assign(tips, {
+    [CABLE]: () => `Touche une commande, puis l'objet à relier. Touche-le encore pour enlever le câble. ${input.touch ? 'Casser' : 'Clic gauche'} enlève tous les câbles d'un objet.`,
+    [LEVER]: () => `Levier : ${hand()} pour l'activer ou l'arrêter. ${link}`,
+    [BUTTON]: () => `Bouton : il agit trois secondes, puis revient. ${link}`,
+    [PLATE]: () => 'Plaque : elle agit tant qu\'on est dessus. Prends le Câble pour choisir ce qu\'elle commande.',
+    [DETECTOR]: () => 'Rail détecteur : il agit quand un train passe. Pose-le comme un rail, ou sur un rail déjà là.',
+    [AND]: () => 'Bloc ET : il s\'active quand toutes les commandes reliées à lui sont actives.',
+    [OR]: () => 'Bloc OU : il s\'active dès qu\'une commande reliée à lui est active.',
+    [TIMER]: () => `Minuterie : elle transmet la commande plus tard. ${input.touch ? 'Touche-la' : 'Clic droit ou E'} pour changer le délai.`,
+    [BRIDGE]: () => 'Vise le bord d\'un fossé de 2 à 8 blocs, face au vide. Pose plusieurs ponts côte à côte pour un pont plus large.',
+    [LIFT]: () => 'Pose un ascenseur, puis touche-le avec un autre pour ajouter des étages. Relie un bouton à chaque étage pour l\'appeler.',
+    [BARRIER]: () => 'Tourne-toi dans le sens du bras, puis pose : il va jusqu\'à l\'obstacle d\'en face, six blocs au plus.',
+    [SIGNAL]: () => 'Feu de signalisation : vert au repos, rouge quand sa commande est active.',
+    [BELL]: () => `Sonnette : ${hand().replace('le', 'la')} pour sonner, ou relie-la à un bouton.`,
+  });
   const lamp = (it: string) => () => (input.touch ? `Touche-${it} pour l'allumer ou l'éteindre.` : 'Clic droit ou E pour allumer et éteindre.');
   Object.assign(tips, {
     [TORCH]: lamp('la'), [TABLE_LAMP]: lamp('la'), [POST]: lamp('le'), [CAMPFIRE]: lamp('le'), [BRAZIER]: lamp('le'),
@@ -668,7 +747,11 @@ async function boot(): Promise<void> {
   addEventListener('resize', resize); resize();
   let last = performance.now(), slow = { t: 0, n: 0 }, drift = 0, scoutX = 0, scoutZ = 0, arriving = false;
   let useShown = '';
-  const useOf = (id: number) => (canOpen(id) ? (isOpen(id) ? 'Fermer' : 'Ouvrir') : isBed(id) ? 'Dormir' : isSign(id) ? 'Écrire' : id === PLACE ? 'Nommer' : isSwitch(id) ? 'Aiguiller' : TOGGLE[id] ? (isLit(id) ? 'Éteindre' : 'Allumer') : '');
+  const useOf = (id: number) => (canOpen(id) ? (isOpen(id) ? 'Fermer' : 'Ouvrir') : isBed(id) ? 'Dormir' : isSign(id) ? 'Écrire' : id === PLACE ? 'Nommer' : isSwitch(id) ? 'Aiguiller' : TOGGLE[id] ? (isLit(id) ? 'Éteindre' : 'Allumer')
+    : isLever(id) ? (IS_ACTIVE[id] ? 'Arrêter' : 'Activer') : isButton(id) ? 'Appuyer' : isBell(id) ? 'Sonner' : isTimer(id) ? 'Régler' : isLift(id) ? 'Monter ou descendre' : isBridge(id) || isBarrier(id) ? 'Actionner' : isSignal(id) ? 'Changer' : '');
+  /** Ce que fera l'outil Câble sur ce bloc. */
+  const wireOf = (id: number) => (isCommand(id) || (isLogic(id) && !wiring) ? 'Choisir' : wiring && isTarget(id) ? 'Relier' : '');
+  const at3 = (p: Vec): [number, number, number] => [p.x, p.y, p.z];
   const undoButton = $('b-undo'), redoButton = $('b-redo');
   const dim = (b: HTMLElement, off: boolean) => { if (b.classList.toggle('off', off) !== (b.ariaDisabled === 'true')) b.ariaDisabled = String(off); };
   const frame = (now: number) => {
@@ -677,7 +760,7 @@ async function boot(): Promise<void> {
     party.place = [player.x, player.y, player.z, player.yaw, player.pitch, (player.grounded || ride ? 1 : 0) | (player.flying ? 2 : 0) | (playing ? 0 : 4), hotbar.held, swings, ride?.id ?? 0];
     // À plusieurs, le monde continue pendant que ce joueur regarde le menu ou la carte.
     const idle = ready && !!current.room && (!playing || map.open || character.open);
-    if (idle) { trains.update(dt, null, 0, false); if (ride && trains.has(ride)) followRide(dt); if (party.mayBuild) fluid.update(dt); tnt.update(dt); }
+    if (idle) { trains.update(dt, null, 0, false); if (ride && trains.has(ride)) followRide(dt); if (party.mayBuild) fluid.update(dt); tnt.update(dt); if (party.on) circuit.update(dt); }
     // L'écran « Mon personnage » cache tout le monde : inutile de le dessiner derrière.
     if (ready && character.open) return;
     if (map.open) { map.frame(dt); return; }
@@ -703,7 +786,7 @@ async function boot(): Promise<void> {
       const zk = input.zoomKeys();
       if (zk) zoomBy(Math.exp(zk * dt * 1.6));
       zoom += (zoomGoal() - zoom) * (1 - Math.exp(-dt * 16));
-      steam(); if (!current.room || party.mayBuild) fluid.update(dt); tnt.update(dt); placeCamera();
+      steam(); if (!current.room || party.mayBuild) fluid.update(dt); tnt.update(dt); if (!current.room || party.on) { if (!ride && player.grounded) circuit.press({ x: Math.floor(player.x), y: Math.floor(player.y + 0.05), z: Math.floor(player.z) }); circuit.update(dt); } placeCamera();
       shake = Math.max(0, shake - dt * 2);
       if (shake) { view.camera.rotation.x += Math.sin(now / 17) * shake * 0.03; view.camera.rotation.z = Math.sin(now / 23) * shake * 0.03; }
       target = asleep || writer.open || panel?.open || (input.dragLook && !input.touch) ? { block: null, car: null } : aim(null, hotbar.held === WATER);
@@ -726,8 +809,9 @@ async function boot(): Promise<void> {
     if (drilling) view.highlightSlice(slice); else view.highlight(target.block, target.car && trains.pose(target.car));
     const lit = tnt.charges.reduce<(typeof tnt.charges)[number] | null>((a, c) => (a && BOMBS[a.id].radius >= BOMBS[c.id].radius ? a : c), null);
     view.showRange(bomb ? { x: bomb.x + 0.5, y: bomb.y + 0.5, z: bomb.z + 0.5, id: bomb.id } : lit);
+    view.cables.update(playing && hotbar.held === CABLE, world, circuit, wiring, player);
     view.trains.sync(trains); view.showCharges(tnt.charges);
-    const use = ride ? 'Descendre' : target.car ? 'Monter à bord' : bomb ? 'Allumer' : target.block ? useOf(target.block.id) : '';
+    const use = ride ? 'Descendre' : target.car ? 'Monter à bord' : hotbar.held === CABLE && target.block ? wireOf(target.block.id) : bomb ? 'Allumer' : target.block ? (isBridge(target.block.id) ? (isDown(world.get(...at3(anchor(world, target.block)))) ? 'Relever' : 'Abaisser') : useOf(target.block.id)) : '';
     const info = bomb && !ride ? `${BLOCKS[bomb.id].name} : cratère de ${craterWidth(bomb.id)} blocs` : slice && !use ? WAYS[slice.way] : use === 'Nommer' && target.block ? placeName(world.signs.get(`${target.block.x},${target.block.y},${target.block.z}`)?.[3]) + (input.touch ? '' : ' (E : renommer)') : '';
     if (use + info !== useShown) {
       useShown = use + info; $('b-fire').textContent = use;
@@ -744,6 +828,6 @@ async function boot(): Promise<void> {
     view.render(dt, playing && player.submerged(eye.y, eye.x, eye.z));
   };
   requestAnimationFrame(frame);
-  Object.assign(window, { cubaterre: { hotbar, map, board, party, panel, get fluid() { return fluid; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0, kind = RAIL) => placeRail(world, x, y, z, yaw, kind), player, view, input, writer, setTime, get asleep() { return asleep; }, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
+  Object.assign(window, { cubaterre: { hotbar, map, board, party, panel, get fluid() { return fluid; }, get circuit() { return circuit; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0, kind = RAIL) => placeRail(world, x, y, z, yaw, kind), player, view, input, writer, setTime, get asleep() { return asleep; }, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
 }
 void boot();

@@ -1,4 +1,4 @@
-import { AIR, CROSS, IS_FLOOR, IS_RAIL, IS_TURBO, RAIL, SWITCH, TURBO } from './blocks';
+import { AIR, CROSS, DETECTOR, IS_FLOOR, IS_RAIL, IS_TURBO, RAIL, SWITCH, TURBO } from './blocks';
 import type { World } from './world';
 
 /** Directions : 0 = +x, 1 = -x, 2 = +z, 3 = -z. L'opposée de d est d ^ 1. */
@@ -28,7 +28,7 @@ export const flipped = (id: number) => SWITCH + ((id - SWITCH) ^ 8);
 const flat = (a: number, b: number) => SHAPES.findIndex(s => s.every(q => !q.up && (q.d === a || q.d === b)));
 const NO_ROUTE: readonly number[] = [];
 const ROUTES: (readonly number[])[] = [];
-SHAPES.forEach((_, s) => { ROUTES[RAIL + s] = ROUTES[TURBO + s] = [s]; });
+SHAPES.forEach((_, s) => { ROUTES[RAIL + s] = ROUTES[TURBO + s] = ROUTES[DETECTOR + s] = ROUTES[DETECTOR + 10 + s] = [s]; });
 for (let i = 0; i < 16; i++) {
   const { trunk, side, turned } = switchState(SWITCH + i), both = [flat(trunk, trunk ^ 1), flat(trunk, side)];
   ROUTES[SWITCH + i] = turned ? both.reverse() : both;
@@ -36,6 +36,8 @@ for (let i = 0; i < 16; i++) {
 ROUTES[CROSS] = [0, 1];
 /** Voies offertes par ce bloc, celle qui est choisie en premier ; vide si ce n'est pas un rail. */
 export const routesOf = (id: number): readonly number[] => ROUTES[id] ?? NO_ROUTE;
+/** Premier identifiant de cette sorte de rail, dans son état : ordinaire, turbo, détecteur libre ou occupé. */
+export const railKind = (id: number): number => (IS_TURBO[id] ? TURBO : id >= DETECTOR + 10 ? DETECTOR + 10 : id >= DETECTOR ? DETECTOR : RAIL);
 /** Forme (principale) du rail dans cette case, ou -1. */
 export const railAt = (w: World, x: number, y: number, z: number): number => routesOf(w.get(x, y, z))[0] ?? -1;
 /** Lanterne de l'aiguillage : poteau au bord, côté entrée, à l'opposé de la voie déviée, en seizièmes. Elle dépasse au-dessus de la case. */
@@ -101,7 +103,7 @@ function join(w: World, x: number, y: number, z: number, end: End): Join | null 
     if (shape < 0) continue;
     // Tordre une voie déjà posée vaut un peu moins : deux voies parallèles restent séparées.
     const value = isCurve(shape) && !here ? 7 : 10;
-    if (!best || value > best.value) best = { x: nx, y: ny, z: nz, id: (IS_TURBO[id] ? TURBO : RAIL) + shape, value };
+    if (!best || value > best.value) best = { x: nx, y: ny, z: nz, id: railKind(id) + shape, value };
   }
   return best;
 }
@@ -125,10 +127,11 @@ export function placeRail(w: World, x: number, y: number, z: number, yaw: number
   return true;
 }
 
-/** Change un rail ordinaire en turbo, ou l'inverse, sans toucher à sa forme. Faux si ce n'est pas l'autre sorte de rail. */
+/** Change la sorte d'un rail (ordinaire, turbo, détecteur) sans toucher à sa forme. Faux s'il l'est déjà, ou si c'est une jonction. */
 export function convertRail(w: World, x: number, y: number, z: number, kind: number): boolean {
-  const id = w.get(x, y, z), from = kind === TURBO ? RAIL : TURBO;
-  return id >= from && id < from + SHAPES.length && w.apply({ x, y, z, id: kind + id - from });
+  const id = w.get(x, y, z), from = railKind(id);
+  if (!IS_RAIL[id] || isJunction(id) || from === kind || (kind === DETECTOR && from === DETECTOR + 10)) return false;
+  return w.apply({ x, y, z, id: kind + id - from });
 }
 
 /**

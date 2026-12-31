@@ -1,4 +1,4 @@
-import { AIR, BED, BEDS, BRAZIER, CAMPFIRE, CANDLE, FENCE, FLUE, GARLAND, HANGING_LAMP, HEARTH, IS_FLOOR, IS_OPAQUE, IS_SHAPED, IS_SOLID, LIGHT, PLACE, POST, SIGN, SLAB, STAIRS, TOGGLE, T, TABLE_LAMP, TORCH } from './blocks';
+import { AIR, BED, BEDS, BRAZIER, IS_SOURCE, CAMPFIRE, CANDLE, FENCE, FLUE, GARLAND, HANGING_LAMP, HEARTH, IS_FLOOR, IS_OPAQUE, IS_SHAPED, IS_SOLID, LIGHT, PLACE, POST, SIGN, SLAB, STAIRS, TOGGLE, T, TABLE_LAMP, TORCH } from './blocks';
 import { DX, DZ } from './rails';
 import { box, facing, fixed, register, registerItem, turned, type Near, type Part, type Placed, type Target } from './shapes';
 import type { World } from './world';
@@ -10,6 +10,8 @@ export const isBed = (id: number) => between(id, BED, 8 * BEDS.length);
 export const isSign = (id: number) => between(id, SIGN, 8);
 /** Blocs qui portent un texte dans `World.signs`. */
 export const hasText = (id: number) => isSign(id) || id === PLACE;
+/** Blocs qui gardent quelque chose dans `World.signs` : un texte, ou les câbles d'une commande. */
+export const keepsNote = (id: number) => hasText(id) || IS_SOURCE[id] === 1;
 /** Nom d'un lieu : il tient sur deux lignes de panneau, mais se lit sur une seule. */
 export const placeName = (text: string | undefined) => text?.replace(/\n/g, ' ') || 'Lieu sans nom';
 const isPost = (id: number) => between(id, POST, 6), isHearth = (id: number) => between(id, HEARTH, 8), isCandle = (id: number) => between(id, CANDLE, 8);
@@ -109,8 +111,10 @@ export function signFace(id: number): { x: number; y: number; z: number; d: numb
   return { x: 0.5 + DX[d] * off, y: (wall ? 8.5 : 11.5) / 16, z: 0.5 + DZ[d] * off, d };
 }
 export const SIGN_LINES = 4, SIGN_CHARS = 16;
+/** Les câbles d'une commande s'écrivent comme un texte que personne ne peut taper : ce signe, puis « x,y,z; » pour chaque objet relié. */
+export const WIRED = '\u0001';
 /** Garde au plus quatre lignes courtes. */
-export const tidy = (t: string) => t.replace(/\r/g, '').split('\n').slice(0, SIGN_LINES).map(l => [...l].slice(0, SIGN_CHARS).join('').trimEnd()).join('\n').trimEnd();
+export const tidy = (t: string) => t[0] === WIRED ? (/^\u0001(-?\d{1,3},-?\d{1,3},-?\d{1,3};)+$/.test(t) && t.length <= 200 ? t : '') : t.replace(/\r/g, '').split('\n').slice(0, SIGN_LINES).map(l => [...l].slice(0, SIGN_CHARS).join('').trimEnd()).join('\n').trimEnd();
 
 registerItem(POST, [0, 1, 2].flatMap(k => ({ 0: [box(4, 0, 4, 12, 2, 12), box(5, 2, 5, 11, 4, 11), box(7, 4, 7, 9, 16, 9)], 1: [box(7, 0, 7, 9, 16, 9)], 2: [box(7, 0, 7, 9, 2, 9), box(4, 2, 4, 12, 3, 12), lit(box(5, 3, 5, 11, 11, 11, T.lampGlass)), box(3.5, 11, 3.5, 12.5, 13, 12.5), box(6, 13, 6, 10, 15, 10)] } as Record<number, Part[]>)[k]
   .map((p): Part => ({ ...p, b: [p.b[0], p.b[1] + 16 * k, p.b[2], p.b[3], p.b[4] + 16 * k, p.b[5]] }))));
@@ -119,7 +123,7 @@ registerItem(GARLAND, turned(garland, 3));
 
 // ---- Pose ----
 /** Ce qui peut porter un objet posé, retenir une lampe suspendue, ou tenir une torche au mur. */
-const carries = (id: number) => IS_FLOOR[id] === 1 || id === FENCE;
+export const carries = (id: number) => IS_FLOOR[id] === 1 || id === FENCE;
 const hangs = (id: number) => (IS_SOLID[id] === 1 && !IS_SHAPED[id]) || id === FENCE || (between(id, STAIRS, 32) && !((id - STAIRS) & 4)) || (between(id, SLAB, 8) && !((id - SLAB) & 1));
 const wallOf = (id: number) => (between(id, TORCH, 10) ? ((id - TORCH) % 5) - 1 : between(id, GARLAND, 4) ? id - GARLAND : between(id, SIGN + 4, 4) ? (id - SIGN - 4) ^ 1 : -1);
 /** L'objet tient-il encore à sa place ? */
