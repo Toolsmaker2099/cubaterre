@@ -95,8 +95,9 @@ for (let i = 0; i < 32; i++) {
   const panel = open ? box(0, 0, 1, 16, 16, 4) : box(1, 0, 0, 4, 16, 16);
   // La poignée est à cheval sur les deux moitiés, du côté opposé aux gonds.
   const y = top ? 0 : 14, knob = open ? box(12.5, y, 0, 14, y + 2, 5, T.railMetal) : box(0, y, 12.5, 5, y + 2, 14, T.railMetal);
+  // Ouverte, elle gêne un peu moins qu'on ne la voit : on passe aussi en marchant pile au milieu.
   // La couche `door` contient les carreaux du haut ; le bas est en bois plein.
-  register(DOOR + i, fixed(turned([flip(top ? panel : { ...panel, tex: T.trapdoor }), flip(knob)], i & 3), turned([flip(panel)], i & 3), turned([flip(panel)], i & 3)));
+  register(DOOR + i, fixed(turned([flip(top ? panel : { ...panel, tex: T.trapdoor }), flip(knob)], i & 3), turned([flip(open ? box(0, 0, 1, 16, 16, 3) : panel)], i & 3), turned([flip(panel)], i & 3)));
 }
 
 // ---- Trappe et échelle : contre le côté d. ----

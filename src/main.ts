@@ -2,6 +2,8 @@ import './fonts.css';
 import './style.css';
 import * as THREE from 'three';
 import { AIR, BED, BEDROCK, BEDS, BLOCKS, BOMBS, AND, BARRIER, BELL, BRIDGE, BRAZIER, BUTTON, CABLE, CAMPFIRE, CANDLE, craterWidth, CROSS, DELAYS, DETECTOR, DOOR, DRILL, FLUE, GATE, HEARTH, IS_ACTIVE, IS_FREE, IS_RAIL, IS_SOURCE, itemOf, KEG, LADDER, LEVER, LIFT, MEGA, OR, PLACE, PLATE, POST, RAIL, SIGN, SIGNAL, SUPER, SWITCH, TABLE_LAMP, TIMER, TNT, TOGGLE, TORCH, TRAIN, TRAPDOOR, TURBO, WAGON, WATER } from './blocks';
+import { Builder } from './builder';
+import { BuildPanel } from './buildpanel';
 import { Circuit } from './circuit';
 import { Drill, WAYS } from './drill';
 import { Fluid } from './fluid';
@@ -19,6 +21,7 @@ import { SignEditor } from './signeditor';
 import { CharacterScreen } from './character';
 import { Cloud } from './cloud';
 import { chunksOf, Party, PartyError, partyReady, pseudo, readParty } from './party';
+import { reflect, type Cell } from './pattern';
 import { PartyPanel } from './partypanel';
 import { RailNet } from './railnet';
 import { loadPrefs, local, savePrefs, Store, toEdits, type Room, type SavedPlayer, type WorldRow } from './storage';
@@ -56,7 +59,9 @@ async function boot(): Promise<void> {
   let hasGame = !!saved?.row.player;
   const player = new Player(world);
   let playing = false, ready = false, waiting = '', target: { block: ReturnType<World['raycast']>; car: Car | null } = { block: null, car: null };
-  const drill = new Drill();
+  const drill = new Drill(), builder: Builder = new Builder(world, () => hotbar.held);
+  /** Changements du geste en cours, à refaire de l'autre côté du miroir. */
+  let gesture: (Cell & { before: number })[] | null = null;
 
   // ---- Sauvegarde automatique ----
   const dirty = new Set<number>();
@@ -143,6 +148,7 @@ async function boot(): Promise<void> {
   let ride: Car | null = null, rideYaw = 0, turnLeft = 0, puffAt = 0;
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const enter = (w: World) => {
+    builder.attach(w); w.onEdit((e, before, origin) => { if (gesture && origin === 'local') gesture.push({ ...e, before }); });
     world = w; player.world = w; view.setWorld(w); watch(w); fluid = new Fluid(w); watchRails(w); watchShapes(w); watchObjects(w); watchMachines(w); ride = null; wiring = null; asleep = null;
     w.onWrite(() => { hasEdit(); view.signs.refresh(); });
     trains = new Trains(w, {
@@ -170,7 +176,7 @@ async function boot(): Promise<void> {
       noise: (what, p) => { const d = Math.hypot(p.x - player.x, p.y - player.y, p.z - player.z); if (what === 'bell') ding(d); else if (what === 'heavy') rumble(d); else if (d < 16) click(IS_ACTIVE[w.get(p.x, p.y, p.z)] === 1); },
     });
     // Les deux doivent être arrêtés, même si le premier n'avait rien en cours.
-    w.history.cancel = s => [tnt.cancel(s), circuit.cancel(s)].some(Boolean);
+    w.history.cancel = s => [tnt.cancel(s), circuit.cancel(s), builder.cancel(s)].some(Boolean);
   };
   const settle = (o: Opened | null) => {
     enter(world); joining = '';
@@ -195,11 +201,11 @@ async function boot(): Promise<void> {
   const ray = new THREE.Raycaster();
   type Aim = { block: ReturnType<World['raycast']>; car: Car | null };
   /** Eau en main, on peut viser une source pour la retirer. */
-  const aim = (at: { x: number; y: number } | null, water = false): Aim => {
+  const aim = (at: { x: number; y: number } | null, water = false, far = REACH): Aim => {
     const r = canvas.getBoundingClientRect();
     ray.setFromCamera(at ? new THREE.Vector2(((at.x - r.left) / r.width) * 2 - 1, 1 - ((at.y - r.top) / r.height) * 2) : new THREE.Vector2(), view.camera);
     const { origin, direction } = ray.ray, eye = new THREE.Vector3(player.x, player.y - player.sink + EYE, player.z);
-    let from = eye, dir = direction, reach = REACH;
+    let from = eye, dir = direction, reach = far;
     // De face, le centre de l'écran montre le personnage : on vise alors ce que lui regarde.
     if (prefs.eyes === 'face' && !at) dir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(player.pitch, player.yaw, 0, 'YXZ'));
     // Un doigt vise ce qu'il touche, même si la caméra est loin et que le bloc est devant le personnage.
@@ -351,7 +357,7 @@ async function boot(): Promise<void> {
     if (!playing || asleep || writer.open) return;
     const h = world.history, had = ride || player.fits(player.x, player.y, player.z), list = back ? h.undo() : h.redo();
     if (!list) { toast(back ? 'Plus rien à annuler.' : 'Plus rien à rétablir.'); return; }
-    hasEdit(); thud(back ? 'break' : 'place');
+    hasEdit(); builder.refresh(); thud(back ? 'break' : 'place');
     if (had && !ride && !player.fits(player.x, player.y, player.z) && !player.makeRoom()) { player.unstick(); player.vx = player.vy = player.vz = 0; toast('Un bloc est revenu à ta place : te voilà juste à côté.'); return; }
     let near = Infinity;
     for (const c of list) near = Math.min(near, Math.hypot(c.x - player.x, c.y - player.y, c.z - player.z));
@@ -381,6 +387,44 @@ async function boot(): Promise<void> {
       const next = done === 'on' && isLogic(hit.id) && mayWire(p);
       if (next) wiring = p;
       toast(done === 'off' ? `Câble enlevé entre ${from} et ${to}.` : next ? `${from} relié à ${to}. Touche maintenant ce que ${to} doit commander, ou une autre commande.` : `${from} relié à ${to}. Touche un autre objet pour le relier aussi.`);
+    }
+  };
+  // ---- Outils « Construire » (builder.ts) ----
+  const FAR = 48;
+  let lastTool: typeof builder.tool = null;
+  /** Geste du joueur avec un outil en main. */
+  const useTool = (kind: 'break' | 'place' | 'pick' | 'light', at: { x: number; y: number } | null) => {
+    if (kind === 'break') { if (builder.back()) thud('break'); return; }
+    if (kind === 'light') {
+      if (!builder.complete) return;
+      if (builder.tool === 'copier') { const c = builder.take(); if (c) { thud('place'); toast('Copié. Touche l\'endroit où poser la copie, ou Garder pour la mettre dans tes modèles.'); } else toast('Zone trop grande : copie-la en plusieurs fois.'); return; }
+      if (current.room && !party.on) { toast('Connexion perdue : tu peux te promener, mais pas construire.'); return; }
+      const n = builder.commit();
+      // Les premières cases tout de suite : annuler juste après retire bien cette construction.
+      if (n) { thud('place'); builder.update(4, built); } else toast(builder.tooBig ? 'Trop grand : rapproche les deux points.' : 'Rien à changer ici.');
+      return;
+    }
+    spent = true;
+    const { block } = aim(at, false, FAR);
+    if (!block) { toast(`Vise un bloc, à ${FAR} blocs au plus.`); return; }
+    if (kind === 'pick' || builder.tool === 'pipette') {
+      const id = itemOf(block.id);
+      hotbar.take(id);
+      if (hotbar.held === id) { click(true); toast(`${BLOCKS[id].name} en main.`); } else toast('Ce bloc ne se prend pas en main.');
+      if (builder.tool === 'pipette') { if (lastTool && lastTool !== 'coller') builder.start(lastTool); else builder.stop(); }
+      return;
+    }
+    builder.touch(block); click(true);
+    if (builder.tool === 'miroir') { builder.stop(); toast('Miroir posé : construis d\'un côté, l\'autre se fait tout seul.'); }
+  };
+  /** Refait de l'autre côté du miroir ce que le geste vient de changer. */
+  const mirrorGesture = (list: (Cell & { before: number })[]) => {
+    for (const e of list) {
+      const r = reflect(e, builder.mirror!), was = reflect({ ...e, id: e.before }, builder.mirror!).id, now = world.get(r.x, r.y, r.z);
+      // Seulement si l'autre côté était pareil : on n'écrase rien de différent. Les mécanismes ne s'actionnent pas en double.
+      if (!(now === was || (IS_FREE[now] && IS_FREE[was])) || now === r.id || (itemOf(e.before) === itemOf(e.id) && e.id >= LEVER)) continue;
+      if (r.id !== AIR && (touches(r) || (BLOCKS[r.id].solid && someone(r)))) continue;
+      world.apply(r);
     }
   };
   /** Actionne un mécanisme à la main. */
@@ -419,6 +463,7 @@ async function boot(): Promise<void> {
       spent = false;
     }
     if (kind === 'light' && ride) { leave(); return; }
+    if (builder.tool) { useTool(kind, at); return; }
     if (hotbar.held === DRILL && kind === 'break') { dig(); return; }
     const held = hotbar.held, { block: hit, car } = aim(at, kind === 'break' && held === WATER);
     if (car) {
@@ -508,7 +553,13 @@ async function boot(): Promise<void> {
       player.yaw -= dx * k; player.pitch = Math.max(-1.55, Math.min(1.55, player.pitch - dy * k));
     },
     // Un appel, un coup : tout ce qu'il change s'annule ensemble.
-    act: (kind, at) => world.history.run(() => act(kind, at)),
+    act: (kind, at) => world.history.run(() => {
+      const twice = !!builder.mirror && !builder.tool && (kind === 'break' || kind === 'place') && hotbar.held !== CABLE && !isCar(hotbar.held);
+      if (twice) gesture = [];
+      try { act(kind, at); } finally { const list = gesture; gesture = null; if (twice && list?.length && list.length < 200 && !(kind === 'place' && list[0].before in BOMBS)) mirrorGesture(list); }
+    }),
+    build: () => tools.toggle(true),
+    adjust: d => { const t = builder.tool; return !!t && builder.chips().some(c => c.id === 'plus') && builder.press(d > 0 ? 'plus' : 'moins'); },
     steer(side) { if (next && ride && !trains.driver(ride) && next.turned !== ((side === 1) === next.right)) flipSwitch(next.x, next.y, next.z); },
     toggleFly() { if (asleep) return; leave(); if (ride) return; player.flying = !player.flying; if (player.flying) player.vy = 3; },
     changeView() {
@@ -526,6 +577,19 @@ async function boot(): Promise<void> {
     slotBy: d => hotbar.select(hotbar.slot + d),
     pause: () => pause(),
     dragMode: () => toast('Glisse la souris pour regarder. Clique sur un bloc pour casser, clic droit pour poser.'),
+  });
+  const tools: BuildPanel = new BuildPanel(() => builder, {
+    opened: open => { if (open) { hotbar.toggle(false); input.stop(); $('toast').classList.remove('show'); } else if (playing && !writer.open) input.start(); },
+    allowed: () => playing && !writer.open && !asleep && !map.open && !panel?.open,
+    start: t => { if (t === 'pipette') lastTool = builder.tool; builder.start(t); },
+    model: i => builder.useModel(i), mine: c => builder.paste(c),
+    mines: () => store.models().catch(() => []), remove: i => store.changeModels(l => l.filter((_, k) => k !== i)),
+    quit: () => builder.stop(),
+    press: id => {
+      if (id !== 'garder') { builder.press(id); return; }
+      const c = builder.clip;
+      if (c) writer.edit(c.name, name => { store.changeModels(l => [...l, { ...c, name: name.replace(/\n/g, ' ').trim() || `Modèle ${l.length + 1}` }]).then(() => toast('Gardé dans Mes modèles, pour tous tes mondes.')).catch(() => toast('Le modèle n\'a pas pu être enregistré.')); }, true, 'Nom du modèle');
+    },
   });
   /** La carte met le monde en pause : rien ne bouge derrière elle. */
   const map = new WorldMap(view, player, open => { if (open) input.stop(); else if (playing) input.start(); }, (x, y, z) => {
@@ -601,7 +665,7 @@ async function boot(): Promise<void> {
     chosen: id => { view.hold(id); explain(id); },
     /** Le jeu continue derrière la bibliothèque, mais ne reçoit plus les commandes. */
     opened: open => { if (open) { input.stop(); local.set('blocs-vus', '1'); $('toast').classList.remove('show'); } else if (playing) { input.start(); explain(hotbar.held); } },
-    allowed: () => playing && !writer.open && !asleep && !panel?.open,
+    allowed: () => playing && !writer.open && !asleep && !panel?.open && !tools.open,
   });
   hotbar.load(saved?.row.player);
   const writer = new SignEditor(open => { if (open) { hotbar.toggle(false); input.stop(); $('toast').classList.remove('show'); } else if (playing) input.start(); });
@@ -614,7 +678,7 @@ async function boot(): Promise<void> {
   const refreshMenu = () => { play.textContent = hasGame ? 'Reprendre' : 'Jouer'; };
   function pause(): void {
     if (!playing) return;
-    playing = false; map.close(); panel?.toggle(false); writer.close(true); hotbar.toggle(false); if (asleep) wake(); input.stop(); document.body.classList.remove('playing'); refreshMenu();
+    playing = false; map.close(); panel?.toggle(false); tools.toggle(false); writer.close(true); hotbar.toggle(false); if (asleep) wake(); input.stop(); document.body.classList.remove('playing'); refreshMenu();
     void save().then(() => { void worlds.refresh(); cloud.push(); });
   }
   play.addEventListener('click', () => {
@@ -747,10 +811,13 @@ async function boot(): Promise<void> {
   addEventListener('resize', resize); resize();
   let last = performance.now(), slow = { t: 0, n: 0 }, drift = 0, scoutX = 0, scoutZ = 0, arriving = false;
   let useShown = '';
+  /** La dernière case d'une construction est posée. */
+  const built = () => { thud('place'); builder.refresh(); if (!ride && !player.fits(player.x, player.y, player.z)) { player.unstick(); player.vx = player.vy = player.vz = 0; } };
   const useOf = (id: number) => (canOpen(id) ? (isOpen(id) ? 'Fermer' : 'Ouvrir') : isBed(id) ? 'Dormir' : isSign(id) ? 'Écrire' : id === PLACE ? 'Nommer' : isSwitch(id) ? 'Aiguiller' : TOGGLE[id] ? (isLit(id) ? 'Éteindre' : 'Allumer')
     : isLever(id) ? (IS_ACTIVE[id] ? 'Arrêter' : 'Activer') : isButton(id) ? 'Appuyer' : isBell(id) ? 'Sonner' : isTimer(id) ? 'Régler' : isLift(id) ? 'Monter ou descendre' : isBridge(id) || isBarrier(id) ? 'Actionner' : isSignal(id) ? 'Changer' : '');
   /** Ce que fera l'outil Câble sur ce bloc. */
   const wireOf = (id: number) => (isCommand(id) || (isLogic(id) && !wiring) ? 'Choisir' : wiring && isTarget(id) ? 'Relier' : '');
+  const NO_CELLS: Cell[] = [];
   const at3 = (p: Vec): [number, number, number] => [p.x, p.y, p.z];
   const undoButton = $('b-undo'), redoButton = $('b-redo');
   const dim = (b: HTMLElement, off: boolean) => { if (b.classList.toggle('off', off) !== (b.ariaDisabled === 'true')) b.ariaDisabled = String(off); };
@@ -760,14 +827,14 @@ async function boot(): Promise<void> {
     party.place = [player.x, player.y, player.z, player.yaw, player.pitch, (player.grounded || ride ? 1 : 0) | (player.flying ? 2 : 0) | (playing ? 0 : 4), hotbar.held, swings, ride?.id ?? 0];
     // À plusieurs, le monde continue pendant que ce joueur regarde le menu ou la carte.
     const idle = ready && !!current.room && (!playing || map.open || character.open);
-    if (idle) { trains.update(dt, null, 0, false); if (ride && trains.has(ride)) followRide(dt); if (party.mayBuild) fluid.update(dt); tnt.update(dt); if (party.on) circuit.update(dt); }
+    if (idle) { trains.update(dt, null, 0, false); if (ride && trains.has(ride)) followRide(dt); if (party.mayBuild) fluid.update(dt); tnt.update(dt); if (party.on) { circuit.update(dt); builder.update(6, built); } }
     // L'écran « Mon personnage » cache tout le monde : inutile de le dessiner derrière.
     if (ready && character.open) return;
     if (map.open) { map.frame(dt); return; }
     // Au-delà de l'allure normale, on charge d'abord le terrain vers lequel le train fonce.
     const rush = ride && playing ? Math.max(0, Math.min(1, (Math.abs(trains.speed(ride)) - 13) / 7)) * 28 : 0, way = rush && ride ? trains.heading(ride) : { x: 0, z: 0 }, ease = 1 - Math.exp(-dt * 2);
     scoutX += (way.x * rush - scoutX) * ease; scoutZ += (way.z * rush - scoutZ) * ease;
-    view.stream(player.x + scoutX, player.z + scoutZ, ready && !arriving ? (input.touch ? 5 : 7) : 24, tnt.busy);
+    view.stream(player.x + scoutX, player.z + scoutZ, ready && !arriving ? (input.touch ? 5 : 7) : 24, tnt.busy || builder.busy);
     if (arriving && view.progress(player.x, player.z) >= 1) arriving = false;
     if (!ready) {
       const p = view.progress(player.x, player.z);
@@ -786,10 +853,11 @@ async function boot(): Promise<void> {
       const zk = input.zoomKeys();
       if (zk) zoomBy(Math.exp(zk * dt * 1.6));
       zoom += (zoomGoal() - zoom) * (1 - Math.exp(-dt * 16));
-      steam(); if (!current.room || party.mayBuild) fluid.update(dt); tnt.update(dt); if (!current.room || party.on) { if (!ride && player.grounded) circuit.press({ x: Math.floor(player.x), y: Math.floor(player.y + 0.05), z: Math.floor(player.z) }); circuit.update(dt); } placeCamera();
+      steam(); if (!current.room || party.mayBuild) fluid.update(dt); tnt.update(dt); if (!current.room || party.on) { if (!ride && player.grounded) circuit.press({ x: Math.floor(player.x), y: Math.floor(player.y + 0.05), z: Math.floor(player.z) }); circuit.update(dt); builder.update(8, built); } placeCamera();
       shake = Math.max(0, shake - dt * 2);
       if (shake) { view.camera.rotation.x += Math.sin(now / 17) * shake * 0.03; view.camera.rotation.z = Math.sin(now / 23) * shake * 0.03; }
-      target = asleep || writer.open || panel?.open || (input.dragLook && !input.touch) ? { block: null, car: null } : aim(null, hotbar.held === WATER);
+      target = asleep || writer.open || panel?.open || (input.dragLook && !input.touch) ? { block: null, car: null } : builder.tool ? { block: aim(null, false, FAR).block, car: null } : aim(null, hotbar.held === WATER);
+      if (builder.tool) { builder.look(player.yaw, player.y); builder.aim(target.block); }
       drift = 0;
       if (raw < 0.5) { slow.t += raw; slow.n++; }
       if (slow.t > 4) {
@@ -805,13 +873,15 @@ async function boot(): Promise<void> {
       if (!hasGame) { view.camera.position.set(player.x, player.y + EYE + 9, player.z); view.camera.rotation.set(-0.2, player.yaw + drift * 0.03, 0); }
     }
     next = playing && ride && trains.has(ride) && !trains.driver(ride) ? trains.ahead(ride) : null; showWays();
-    const drilling = playing && hotbar.held === DRILL && !target.car, slice = drilling ? drill.aim(world, player, now) : null, bomb = target.block && target.block.id in BOMBS ? target.block : null;
+    tools.refresh();
+    if (playing && (builder.tool || builder.mirror)) view.ghost.update(builder.tool ? builder.cells() : NO_CELLS, builder.points, builder.mirror, player, builder.tool === 'copier', now); else view.ghost.hide();
+    const tooled = !!builder.tool, drilling = playing && !tooled && hotbar.held === DRILL && !target.car, slice = drilling ? drill.aim(world, player, now) : null, bomb = !tooled && target.block && target.block.id in BOMBS ? target.block : null;
     if (drilling) view.highlightSlice(slice); else view.highlight(target.block, target.car && trains.pose(target.car));
     const lit = tnt.charges.reduce<(typeof tnt.charges)[number] | null>((a, c) => (a && BOMBS[a.id].radius >= BOMBS[c.id].radius ? a : c), null);
     view.showRange(bomb ? { x: bomb.x + 0.5, y: bomb.y + 0.5, z: bomb.z + 0.5, id: bomb.id } : lit);
     view.cables.update(playing && hotbar.held === CABLE, world, circuit, wiring, player);
     view.trains.sync(trains); view.showCharges(tnt.charges);
-    const use = ride ? 'Descendre' : target.car ? 'Monter à bord' : hotbar.held === CABLE && target.block ? wireOf(target.block.id) : bomb ? 'Allumer' : target.block ? (isBridge(target.block.id) ? (isDown(world.get(...at3(anchor(world, target.block)))) ? 'Relever' : 'Abaisser') : useOf(target.block.id)) : '';
+    const use = ride ? 'Descendre' : tooled ? (builder.complete && !builder.direct && !builder.tooBig ? (builder.tool === 'copier' ? 'Copier' : 'Valider') : '') : target.car ? 'Monter à bord' : hotbar.held === CABLE && target.block ? wireOf(target.block.id) : bomb ? 'Allumer' : target.block ? (isBridge(target.block.id) ? (isDown(world.get(...at3(anchor(world, target.block)))) ? 'Relever' : 'Abaisser') : useOf(target.block.id)) : '';
     const info = bomb && !ride ? `${BLOCKS[bomb.id].name} : cratère de ${craterWidth(bomb.id)} blocs` : slice && !use ? WAYS[slice.way] : use === 'Nommer' && target.block ? placeName(world.signs.get(`${target.block.x},${target.block.y},${target.block.z}`)?.[3]) + (input.touch ? '' : ' (E : renommer)') : '';
     if (use + info !== useShown) {
       useShown = use + info; $('b-fire').textContent = use;
@@ -828,6 +898,6 @@ async function boot(): Promise<void> {
     view.render(dt, playing && player.submerged(eye.y, eye.x, eye.z));
   };
   requestAnimationFrame(frame);
-  Object.assign(window, { cubaterre: { hotbar, map, board, party, panel, get fluid() { return fluid; }, get circuit() { return circuit; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0, kind = RAIL) => placeRail(world, x, y, z, yaw, kind), player, view, input, writer, setTime, get asleep() { return asleep; }, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
+  Object.assign(window, { cubaterre: { hotbar, builder, tools, map, board, party, panel, get fluid() { return fluid; }, get circuit() { return circuit; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0, kind = RAIL) => placeRail(world, x, y, z, yaw, kind), player, view, input, writer, setTime, get asleep() { return asleep; }, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
 }
 void boot();

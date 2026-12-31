@@ -21,6 +21,19 @@
     <div id="lib-families" role="group" aria-label="Matière"></div>
     <div id="lib-grid"></div>
   </section>
+  <section id="tool" aria-label="Outil en cours" hidden>
+    <div id="tool-top"><p><b id="tool-name"></b> <span id="tool-size"></span></p><button id="tool-quit" type="button">Terminer</button></div>
+    <p id="tool-help" role="status"></p>
+    <div id="tool-chips"></div>
+  </section>
+  <section id="build" aria-label="Construire" hidden>
+    <div id="build-top"><h2>Construire</h2><button id="build-close" type="button" aria-label="Fermer"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M3 3l12 12M15 3L3 15"/></svg></button></div>
+    <div id="build-in">
+      <h2>Mes modèles</h2>
+      <p id="build-none">Copie une construction, puis touche Garder : tu la retrouveras ici, dans tous tes mondes.</p>
+      <div id="build-mine" class="tiles"></div>
+    </div>
+  </section>
   <section id="sign" aria-label="Texte du panneau" hidden>
     <label id="sign-title" for="sign-text">Texte du panneau</label>
     <textarea id="sign-text" rows="4" autocomplete="off" spellcheck="false" placeholder="Écris ici"></textarea>
@@ -48,6 +61,7 @@
   </div>
   <div id="stick" class="pad" aria-label="Se déplacer"><div id="knob"></div></div>
   <div id="steps" class="pad">
+    <button id="b-build" type="button"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 13h8v8H3zM13 13h8v8h-8zM8 3h8v8H8z"/></svg><span>Construire</span></button>
     <button id="b-undo" type="button" aria-label="Annuler"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5L4 10l5 5M4 10h10a5 5 0 0 1 0 10h-3"/></svg></button>
     <button id="b-redo" type="button" aria-label="Rétablir"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l5 5-5 5M20 10H10a5 5 0 0 0 0 10h3"/></svg></button>
   </div>
@@ -98,6 +112,7 @@
       <dt>Molette</dt><dd>changer de bloc (ou touches 1 à 9)</dd>
       <dt>Ctrl + Z</dt><dd>annuler les derniers coups, un par un (Ctrl + Y pour rétablir)</dd>
       <dt>B</dt><dd>ouvrir la bibliothèque de blocs</dd>
+      <dt>X</dt><dd>ouvrir les outils Construire : clic droit pour toucher un point, clic gauche pour le retirer, molette pour la hauteur, E pour valider</dd>
       <dt>T et G</dt><dd>zoomer et dézoomer (ou Ctrl + molette)</dd>
       <dt>M</dt><dd>ouvrir la carte : glisser pour tourner, clic droit pour se déplacer, molette pour zoomer, clic pour choisir où se téléporter</dd>
       <dt>J</dt><dd>à plusieurs : joueurs et messages</dd>
@@ -115,6 +130,7 @@
       <dt>Foreuse</dt><dd>garder Casser et avancer pour creuser une galerie</dd>
       <dt>Flèches</dt><dd>annuler ou rétablir les derniers coups, un par un ; garder le doigt appuyé pour aller plus vite</dd>
       <dt>Bouton Blocs</dt><dd>choisir les blocs de la barre</dd>
+      <dt>Bouton Construire</dt><dd>murs, sols, tours, toits, copier et coller, modèles : touche les points demandés, regarde l'aperçu, puis Valider</dd>
       <dt>Bouton visage</dt><dd>changer de vue (dos, face, yeux)</dd>
       <dt>Bouton carte</dt><dd>voir le monde en relief : un doigt pour tourner, deux doigts pour zoomer et se déplacer, toucher un endroit pour s'y téléporter</dd>
       <dt>Bouton Joueurs</dt><dd>à plusieurs : envoyer un message, voir qui est là, donner les autorisations</dd>
