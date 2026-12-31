@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bodyParts, PRESETS, type Look } from './look';
 
 export type Box = [x: number, y: number, z: number, w: number, h: number, d: number, color: number];
 const SHADE = [0.8, 0.76, 1, 0.55, 0.7, 0.9]; // +x -x +y -y +z -z
@@ -18,46 +19,40 @@ export function boxes(list: Box[]): THREE.BufferGeometry {
   g.setIndex(ind);
   return g;
 }
-const SKIN = 0xd99a6c, HAIR = 0x4a2b3d, HAT = 0xf4b63f, HAT_D = 0xc98a22, COAT = 0x2f8f83, COAT_D = 0x23706a, SCARF = 0xff7a3d, PACK = 0x8a5638, PACK_L = 0xb67a4c, PANTS = 0x39466b, BOOT = 0x5a3a2e, WHITE = 0xfffdf4, EYE = 0x23202e;
 
 export interface Pose { x: number; y: number; z: number; yaw: number; pitch: number; vx: number; vy: number; vz: number; grounded: boolean; flying: boolean }
 
-/** Le personnage : un petit explorateur à grand chapeau, écharpe et sac à dos. Il regarde vers -z. */
+/** Le personnage, habillé selon une apparence (`look.ts`). Il regarde vers -z. */
 export class Avatar {
   readonly root = new THREE.Group();
   readonly shadow: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>;
   private mat = new THREE.MeshBasicMaterial({ vertexColors: true });
   private body = new THREE.Group();
-  private head: THREE.Mesh; private armL: THREE.Mesh; private armR: THREE.Mesh; private legL: THREE.Mesh; private legR: THREE.Mesh; private tail: THREE.Mesh;
+  private head: THREE.Mesh; private armL: THREE.Mesh; private armR: THREE.Mesh; private legL: THREE.Mesh; private legR: THREE.Mesh; private tail: THREE.Mesh; private cape: THREE.Mesh; private torso: THREE.Mesh;
   private held: THREE.Mesh;
   private phase = 0; private turn = 0; private swingT = 0; private air = 0; private fly = 0; private started = false;
 
   constructor() {
-    const part = (parent: THREE.Object3D, x: number, y: number, z: number, list: Box[]) => {
-      const m = new THREE.Mesh(boxes(list), this.mat); m.position.set(x, y, z); parent.add(m); return m;
+    const part = (x: number, y: number, z: number) => {
+      const m = new THREE.Mesh(new THREE.BufferGeometry(), this.mat); m.position.set(x, y, z); this.body.add(m); return m;
     };
-    const b = this.body;
-    part(b, 0, 0.56, 0, [
-      [0, 0.24, 0, 0.44, 0.5, 0.26, COAT], [0, -0.01, 0, 0.46, 0.08, 0.28, COAT_D], [0, 0.22, -0.135, 0.05, 0.4, 0.02, COAT_D],
-      [0, 0.09, -0.14, 0.12, 0.09, 0.03, HAT], [0, 0.5, 0, 0.36, 0.12, 0.34, SCARF],
-      [0, 0.24, 0.22, 0.36, 0.4, 0.18, PACK], [0, 0.13, 0.32, 0.24, 0.16, 0.05, PACK_L], [0, 0.48, 0.21, 0.42, 0.11, 0.14, 0xe8dcc0],
-    ]);
-    this.tail = part(b, 0.12, 1.06, 0.17, [[0, -0.14, 0.02, 0.12, 0.28, 0.04, SCARF], [0, -0.3, 0.02, 0.12, 0.05, 0.04, WHITE]]);
-    this.head = part(b, 0, 1.12, 0, [
-      [0, 0.22, 0, 0.46, 0.42, 0.42, SKIN], [0, 0.24, 0.05, 0.5, 0.36, 0.38, HAIR], [0, 0.17, -0.235, 0.09, 0.08, 0.06, 0xc98558],
-      [-0.12, 0.24, -0.212, 0.09, 0.12, 0.012, WHITE], [0.12, 0.24, -0.212, 0.09, 0.12, 0.012, WHITE],
-      [-0.105, 0.23, -0.22, 0.05, 0.09, 0.012, EYE], [0.105, 0.23, -0.22, 0.05, 0.09, 0.012, EYE],
-      [0, 0.075, -0.212, 0.14, 0.03, 0.012, 0x8e4a3c],
-      [0, 0.42, 0, 0.76, 0.05, 0.74, HAT], [0, 0.47, 0, 0.5, 0.06, 0.48, SCARF], [0, 0.56, 0, 0.46, 0.14, 0.44, HAT], [0, 0.64, 0, 0.3, 0.04, 0.28, HAT_D],
-    ]);
-    const arm: Box[] = [[0, -0.16, 0, 0.15, 0.36, 0.18, COAT], [0, -0.35, 0, 0.17, 0.06, 0.2, COAT_D], [0, -0.43, 0, 0.13, 0.12, 0.15, SKIN]];
-    this.armL = part(b, -0.3, 1.02, 0, arm); this.armR = part(b, 0.3, 1.02, 0, arm);
-    const leg: Box[] = [[0, -0.18, 0, 0.19, 0.38, 0.22, PANTS], [0, -0.46, -0.02, 0.21, 0.2, 0.28, BOOT], [0, -0.36, 0, 0.22, 0.05, 0.25, PACK_L]];
-    this.legL = part(b, -0.115, 0.56, 0, leg); this.legR = part(b, 0.115, 0.56, 0, leg);
+    this.torso = part(0, 0.56, 0); this.tail = part(0.12, 1.06, 0.17); this.cape = part(0, 1.06, 0.15); this.head = part(0, 1.12, 0);
+    this.armL = part(-0.3, 1.02, 0); this.armR = part(0.3, 1.02, 0);
+    this.legL = part(-0.115, 0.56, 0); this.legR = part(0.115, 0.56, 0);
+    this.dress(PRESETS[0].look);
     this.held = new THREE.Mesh(undefined, this.mat);
     this.held.position.set(0, -0.5, -0.17); this.armR.add(this.held);
     this.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.36, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x0c1a24, transparent: true, opacity: 0.35, depthWrite: false }));
-    this.root.add(b);
+    this.root.add(this.body);
+  }
+  /** Change l'apparence, sans toucher à la pose ni au bloc tenu. */
+  dress(look: Look): void {
+    const p = bodyParts(look), set = (list: Box[], ...to: THREE.Mesh[]) => {
+      const g = boxes(list);
+      for (const m of to) { m.geometry.dispose(); m.geometry = g; m.visible = list.length > 0; }
+    };
+    set(p.torso, this.torso); set(p.head, this.head); set(p.tail, this.tail); set(p.cape, this.cape);
+    set(p.arm, this.armL, this.armR); set(p.leg, this.legL, this.legR);
   }
   /** Sans matière, c'est un objet coloré plutôt qu'un bloc texturé. */
   hold(g: THREE.BufferGeometry, mat: THREE.Material | null): void { this.held.geometry = g; this.held.material = mat ?? this.mat; }
@@ -87,6 +82,7 @@ export class Avatar {
     const hit = Math.sin(this.swingT * Math.PI);
     this.armR.rotation.set(0.42 + w * 0.6 - idle + hit * 1.25, 0, 0.05 + idle + this.air * 0.3);
     this.tail.rotation.x = -0.15 - Math.min(1.2, speed * 0.14) - Math.max(0, -p.vy * 0.05) + idle * 2;
+    this.cape.rotation.x = -0.1 - Math.min(0.75, speed * 0.09) - Math.max(0, Math.min(0.6, -p.vy * 0.04)) + idle;
     this.shadow.visible = floor !== null;
     if (floor !== null) { const f = Math.max(0, 1 - (p.y - floor) / 7); this.shadow.position.set(p.x, floor + 0.015, p.z); this.shadow.scale.setScalar(0.5 + f * 0.5); this.shadow.material.opacity = 0.36 * f; }
   }
