@@ -100,7 +100,7 @@ button { cursor: pointer; border: 0; touch-action: manipulation; }
 
 #map { position: fixed; inset: 0; touch-action: none; cursor: grab; }
 #map:active { cursor: grabbing; }
-.mapping #hud { visibility: hidden; }
+.mapping #hud, .mapping #hud #b-fire, .mapping #hud #b-down { visibility: hidden; }
 #map button { position: absolute; padding: 0; background: var(--paper); color: var(--ink); display: grid; place-items: center; box-shadow: 0 3px 12px rgb(10 30 50 / .25); }
 #map #map-close { right: calc(12px + var(--r)); top: calc(12px + var(--t)); width: 50px; height: 50px; border-radius: 16px; }
 #map #map-north { left: calc(12px + var(--l)); top: calc(12px + var(--t)); width: 50px; height: 50px; border-radius: 50%; }
@@ -111,8 +111,13 @@ button { cursor: pointer; border: 0; touch-action: manipulation; }
 #map-zoom { position: absolute; right: calc(12px + var(--r)); bottom: calc(20px + var(--b)); display: grid; gap: 8px; }
 #map #map-zoom button { position: static; width: 50px; height: 50px; border-radius: 16px; }
 #map #map-find { left: 50%; translate: -50%; bottom: calc(20px + var(--b)); height: 50px; padding: 0 22px; border-radius: 16px; font-weight: 800; white-space: nowrap; }
-#map #map-go { left: 50%; translate: -50%; bottom: calc(80px + var(--b)); height: 56px; padding: 0 26px; border-radius: 18px; background: var(--sun); color: #2b1206; font-size: 18px; font-weight: 800; white-space: nowrap; }
+#map #map-go { left: 50%; translate: -50%; bottom: calc(80px + var(--b)); height: 56px; padding: 0 26px; border-radius: 18px; background: var(--sun); color: #2b1206; font-size: 18px; font-weight: 800; white-space: nowrap; z-index: 90; max-width: calc(100vw - 150px); overflow: hidden; text-overflow: ellipsis; display: block; }
 #map-tip { position: absolute; left: 50%; translate: -50%; bottom: calc(82px + var(--b)); margin: 0; padding: 5px 14px; border-radius: 10px; background: rgb(16 40 60 / .76); white-space: nowrap; pointer-events: none; }
+#map-places { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+#map-places div { position: absolute; left: 0; top: 0; height: 34px; padding: 0 12px 0 8px; display: flex; align-items: center; gap: 5px; border-radius: 17px; background: #2453d6; color: #fff; font-weight: 800; white-space: nowrap; box-shadow: 0 0 0 2px var(--paper), 0 3px 8px rgb(10 30 50 / .4); }
+#map-places div::before { content: '★'; color: #ffd64a; font-size: 19px; line-height: 1; }
+#map-places .on { box-shadow: 0 0 0 3px var(--sun), 0 3px 8px rgb(10 30 50 / .4); }
+#map-places .small { width: 34px; padding: 0; justify-content: center; font-size: 0; }
 #map-me { position: absolute; left: 0; top: 0; padding: 3px 12px; border-radius: 10px; background: var(--ink); color: var(--paper); font-weight: 800; white-space: nowrap; pointer-events: none; }
 
 #menu { position: fixed; inset: 0; overflow-y: auto; display: grid; padding: calc(28px + var(--t)) calc(5vw + var(--r)) calc(24px + var(--b)) calc(5vw + var(--l)); touch-action: pan-y;

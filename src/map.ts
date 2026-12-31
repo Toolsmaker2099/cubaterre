@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { AIR, BLOCKS, DIRT, GRASS, IS_RAIL, IS_SHAPED, IS_WATER, LAYERS, LEAVES, LOG, SAND, SNOW, STONE, WATER } from './blocks';
+import { AIR, BLOCKS, DIRT, GRASS, IS_RAIL, IS_SHAPED, IS_WATER, LAYERS, LEAVES, LOG, PLACE, SAND, SNOW, STONE, WATER } from './blocks';
 import { meshChunk } from './mesher';
 import { hash2 } from './noise';
+import { placeName } from './objects';
 import type { Player } from './player';
 import { CS, H, SEA } from './terrain';
 import { PIXELS } from './textures';
@@ -100,6 +101,8 @@ export class WorldMap {
   private dist = 130; private goal = 130; private pitch = 0.85; private yaw = 0;
   private turn = 0;
   private height = 1;
+  /** Lieux remarquables ; `box` : étiquette à l'écran (gauche, haut, droite, bas), si elle s'y trouve. */
+  private places: { x: number; y: number; z: number; name: string; tag: HTMLElement; wide: number; box: [number, number, number, number] | null }[] = [];
   private dirty = true; private tick = 0;
   private keys = new Set<string>();
   private pane = $('map'); private label = $('map-me'); private needle = $('map-needle');
@@ -142,15 +145,22 @@ export class WorldMap {
     this.open = true; this.group.visible = true; this.pane.hidden = false;
     document.body.classList.add('mapping');
     this.world = new World(world.seed, world.edits, world.terrain.kind);
-    this.edited.clear();
-    for (const key of world.edits.keys()) {
+    this.edited.clear(); this.places = [];
+    for (const [key, blocks] of world.edits) {
       const x = (Math.floor(key / 65536) - 32768) * CS, z = ((key % 65536) - 32768) * CS;
+      blocks.forEach((id, i) => {
+        if (id !== PLACE) return;
+        const px = x + (i % CS), py = Math.floor(i / (CS * CS)), pz = z + (Math.floor(i / CS) % CS), name = placeName(world.signs.get(`${px},${py},${pz}`)?.[3]), tag = document.createElement('div');
+        tag.textContent = name; this.places.push({ x: px + 0.5, y: py + 1, z: pz + 0.5, name, tag, wide: 0, box: null });
+      });
       for (let s = CS; s <= ROOT; s *= 2) {
         let set = this.edited.get(s);
         if (!set) this.edited.set(s, (set = new Set()));
         set.add(`${Math.floor(x / s)},${Math.floor(z / s)}`);
       }
     }
+    $('map-places').replaceChildren(...this.places.map(p => p.tag));
+    for (const p of this.places) p.wide = p.tag.offsetWidth;
     this.view.mapMode(true); this.choose(null);
     this.find(); this.at = { x: this.player.x, y: this.player.y, z: this.player.z };
     // Le haut de l'écran est la direction du regard ; la vue s'éloigne depuis le personnage.
@@ -173,13 +183,18 @@ export class WorldMap {
   private zoom(k: number): void { this.goal = clamp(this.goal / k, NEAR, FAR); this.dirty = true; }
 
   /** Pose l'épingle, ou l'enlève. */
-  private choose(spot: { x: number; y: number; z: number } | null): void {
-    this.spot = spot; this.pin.visible = !!spot; this.dirty = true;
+  private choose(spot: { x: number; y: number; z: number } | null, name = ''): void {
+    // Un lieu choisi : c'est son étiquette qui le montre.
+    this.places.forEach(p => p.tag.classList.toggle('on', p === spot));
+    this.spot = spot; this.pin.visible = !!spot && !name; this.dirty = true;
     if (spot) this.pin.position.set(Math.floor(spot.x) + 0.5, spot.y, Math.floor(spot.z) + 0.5);
+    $('map-go').textContent = name ? `Aller à : ${name}` : 'Me téléporter ici';
     $('map-go').hidden = !spot; $('map-tip').hidden = !!spot;
   }
   /** Endroit de la carte sous le doigt. */
   private tap(px: number, py: number): void {
+    const place = this.places.find(p => p.box && px > p.box[0] - 4 && px < p.box[2] + 4 && py > p.box[1] - 5 && py < p.box[3] + 8);
+    if (place) { this.choose(place, place.name); return; }
     const r = this.pane.getBoundingClientRect(), ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(((px - r.left) / r.width) * 2 - 1, 1 - ((py - r.top) / r.height) * 2), this.camera);
     const mine = new Map<THREE.Object3D, Tile>();
@@ -262,7 +277,7 @@ export class WorldMap {
     this.place();
     this.stream(8);
     this.view.renderMap(this.camera);
-    this.tag();
+    this.tag(); this.tagPlaces();
   }
   private place(): void {
     const c = this.camera, w = this.view.camera.aspect;
@@ -299,6 +314,32 @@ export class WorldMap {
     if (this.label.textContent !== text) this.label.textContent = text;
     const half = this.label.offsetWidth / 2 + 10, qx = clamp(px, half, innerWidth - half);
     this.label.style.transform = `translate(${qx}px, ${qy}px) translate(-50%, -100%)`;
+  }
+
+  /** Étiquettes des lieux, les plus proches du centre d'abord ; quand deux se gênent, la suivante ne garde que son étoile. */
+  private tagPlaces(): void {
+    const v = new THREE.Vector3(), done: [number, number, number, number][] = [], far = (p: { x: number; z: number }) => Math.hypot(p.x - this.at.x, p.z - this.at.z);
+    // Le repère du joueur reste dégagé : un lieu tout proche s'écrit en dessous.
+    v.copy(this.marker.position).project(this.camera);
+    const mx = ((v.x + 1) / 2) * innerWidth, my = ((1 - v.y) / 2) * this.height;
+    v.copy(this.marker.position).setY(this.marker.position.y + this.arrow.position.y).project(this.camera);
+    const top = ((1 - v.y) / 2) * this.height, me = [mx - 44, top - 58, mx + 44, Math.max(my, top + 26)];
+    this.places.sort((a, b) => far(a) - far(b));
+    this.places.forEach((p, i) => {
+      v.set(p.x, p.y, p.z).project(this.camera);
+      const x = ((v.x + 1) / 2) * innerWidth;
+      let y = ((1 - v.y) / 2) * this.height;
+      p.box = null;
+      const on = i < 80 && v.z < 1 && far(p) < this.reach * 0.95 && x > 0 && x < innerWidth && y > 20 && y < this.height + 20;
+      p.tag.hidden = !on;
+      if (!on) return;
+      if (x + p.wide / 2 > me[0] && x - p.wide / 2 < me[2] && y - 6 > me[1] && y - 40 < me[3]) y = me[3] + 48;
+      const fit = (w: number): [number, number, number, number] => [x - w / 2, y - 40, x + w / 2, y - 6], full = fit(p.wide);
+      const small = done.some(d => d[0] < full[2] && d[2] > full[0] && d[1] < full[3] && d[3] > full[1]);
+      p.box = small ? fit(34) : full; done.push(p.box);
+      p.tag.classList.toggle('small', small);
+      p.tag.style.transform = `translate(${x}px, ${y - 6}px) translate(-50%, -100%)`; p.tag.style.zIndex = String(80 - i);
+    });
   }
 
   // ---- Choix des carrés ----

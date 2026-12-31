@@ -159,6 +159,12 @@ function build(): void {
     const r = Math.floor((20 - y) / 2), k = Math.floor((x - 1) / 2);
     return r >= 0 && r < 5 && MEGA_TEXT[r][k] === '#' ? [255, 92, 66] : y === 7 || y === 24 ? [96, 102, 120] : mix([48, 50, 64], [66, 70, 88], step(n8(x, y), 3));
   });
+  // Lieu remarquable : une étoile dorée sur fond bleu, cadre clair.
+  paint(T.place, (x, y) => {
+    const e = Math.min(x, y, S - 1 - x, S - 1 - y), u = x - 15.5, v = y - 15, r = Math.hypot(u, v), a = Math.abs(((Math.atan2(u, v) / (Math.PI * 2)) * 5 + 5.5) % 1 - 0.5) * 2;
+    const edge = 4.7 + 6.3 * (1 - a) ** 1.25;
+    return e < 2 ? [244, 238, 220] : e < 3 ? [30, 62, 160] : r < edge ? (r < edge - 1.6 ? [255, 214, 74] : [226, 150, 36]) : mix([42, 96, 232], [58, 118, 250], step(n8(x, y), 3));
+  });
   /** Bois plus foncé, à fil horizontal : barrières, portillons, échelles. */
   const timber = (x: number, y: number): RGB => mix([142, 94, 52], [182, 128, 76], step(n16(x * 0.25, y) * 0.6 + n4(x, y) * 0.4, 5));
   paint(T.timber, timber);

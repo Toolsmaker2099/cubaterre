@@ -1,7 +1,7 @@
 import { AIR, BEDROCK, BLOCKS, CASTS_SHADE, DIM, GLOWS, IS_ITEM, IS_RAIL, IS_SHAPED, IS_SOLID, TINT, WATER } from './blocks';
 import { History } from './history';
 import { DX, DZ, isSwitch, routesOf, signalBoxes } from './rails';
-import { isSign, tidy } from './objects';
+import { hasText, tidy } from './objects';
 import { aimParts, solidParts, type Part } from './shapes';
 import { CS, H, idx, Terrain, type Kind } from './terrain';
 
@@ -61,7 +61,7 @@ export class World {
     const c = this.chunks.get(key);
     if (c) { c.data[i] = id; this.column(c, i % (CS * CS)); if (GLOWS[id] || GLOWS[before]) this.lamps(c); }
     if (origin === 'local') this.history.record(x, y, z, before, id);
-    const at = `${x},${y},${z}`, text = isSign(before) && !isSign(id) ? this.signs.get(at)?.[3] : undefined;
+    const at = `${x},${y},${z}`, text = hasText(before) && !hasText(id) ? this.signs.get(at)?.[3] : undefined;
     if (text) {
       this.signs.delete(at);
       // Annuler remet le panneau, puis son texte.
@@ -73,7 +73,7 @@ export class World {
   /** Seul point d'entrée pour le texte d'un panneau, comme apply() pour les blocs. */
   write(x: number, y: number, z: number, text: string, origin: EditOrigin = 'local'): void {
     const t = tidy(text), key = `${x},${y},${z}`;
-    if (!isSign(this.get(x, y, z)) || (this.signs.get(key)?.[3] ?? '') === t) return;
+    if (!hasText(this.get(x, y, z)) || (this.signs.get(key)?.[3] ?? '') === t) return;
     const was = this.signs.get(key)?.[3] ?? '';
     if (t) this.signs.set(key, [x, y, z, t]); else this.signs.delete(key);
     if (origin === 'local') this.history.also({ undo: () => this.write(x, y, z, was), redo: () => this.write(x, y, z, t) });

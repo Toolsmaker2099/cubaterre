@@ -1,4 +1,4 @@
-import { AIR, BED, BEDS, BRAZIER, CAMPFIRE, CANDLE, FENCE, FLUE, GARLAND, HANGING_LAMP, HEARTH, IS_FLOOR, IS_OPAQUE, IS_SHAPED, IS_SOLID, LIGHT, POST, SIGN, SLAB, STAIRS, TOGGLE, T, TABLE_LAMP, TORCH } from './blocks';
+import { AIR, BED, BEDS, BRAZIER, CAMPFIRE, CANDLE, FENCE, FLUE, GARLAND, HANGING_LAMP, HEARTH, IS_FLOOR, IS_OPAQUE, IS_SHAPED, IS_SOLID, LIGHT, PLACE, POST, SIGN, SLAB, STAIRS, TOGGLE, T, TABLE_LAMP, TORCH } from './blocks';
 import { DX, DZ } from './rails';
 import { box, facing, fixed, register, registerItem, turned, type Near, type Part, type Placed, type Target } from './shapes';
 import type { World } from './world';
@@ -8,6 +8,10 @@ import type { World } from './world';
 const between = (id: number, from: number, n: number) => id >= from && id < from + n;
 export const isBed = (id: number) => between(id, BED, 8 * BEDS.length);
 export const isSign = (id: number) => between(id, SIGN, 8);
+/** Blocs qui portent un texte dans `World.signs`. */
+export const hasText = (id: number) => isSign(id) || id === PLACE;
+/** Nom d'un lieu : il tient sur deux lignes de panneau, mais se lit sur une seule. */
+export const placeName = (text: string | undefined) => text?.replace(/\n/g, ' ') || 'Lieu sans nom';
 const isPost = (id: number) => between(id, POST, 6), isHearth = (id: number) => between(id, HEARTH, 8), isCandle = (id: number) => between(id, CANDLE, 8);
 /** Allumé, parmi ce qui peut s'éteindre. */
 export const isLit = (id: number) => TOGGLE[id] > id;

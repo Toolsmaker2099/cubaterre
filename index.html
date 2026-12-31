@@ -22,7 +22,7 @@
     <div id="lib-grid"></div>
   </section>
   <section id="sign" aria-label="Texte du panneau" hidden>
-    <label for="sign-text">Texte du panneau</label>
+    <label id="sign-title" for="sign-text">Texte du panneau</label>
     <textarea id="sign-text" rows="4" autocomplete="off" spellcheck="false" placeholder="Écris ici"></textarea>
     <div><button id="sign-no" type="button">Annuler</button><button id="sign-ok" type="button">Écrire</button></div>
   </section>
@@ -50,6 +50,7 @@
   </div>
 </div>
 <section id="map" aria-label="Carte du monde" hidden>
+  <div id="map-places"></div>
   <div id="map-me">Toi</div>
   <button id="map-north" type="button" aria-label="Mettre le nord en haut"><span id="map-needle"><b>N</b><i></i></span></button>
   <button id="map-close" type="button" aria-label="Fermer la carte"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
