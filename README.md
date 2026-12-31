@@ -20,7 +20,8 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 
 ## Eau, TNT, personnage
 - `src/fluid.ts` : écoulement (identifiant 13 = source, 16 à 22 = eau courante). En multijoueur, un seul poste devra le calculer.
-- `src/tnt.ts` : charges allumées et explosions, dégâts appliqués via `World.apply()`.
+- `src/tnt.ts` : charges allumées et explosions, dégâts appliqués via `World.apply()`. Force et mèche de chaque explosif : `BOMBS` dans `src/blocks.ts`. Une grosse explosion s'étale sur plusieurs images pour ne pas figer un téléphone.
+- `src/drill.ts` : foreuse, galerie de 3 sur 3 (droite, en pente ou puits). Identifiants 200 à 202 : explosifs, 203 : foreuse, 204 à 209 libres.
 - `src/look.ts` : apparences (personnages tout prêts, coiffures, tenues, accessoires), toutes originales et dessinées en boîtes. `src/character.ts` : écran « Mon personnage ». Le choix est gardé sur l'appareil (`cubaterre.personnage`) et vaut pour tous les mondes.
 - `src/avatar.ts` : corps du personnage et animations ; `WorldView.follow()` gère les trois vues.
 

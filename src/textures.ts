@@ -137,6 +137,28 @@ function build(): void {
     if (hub < 3.2) return hub < 1.6 ? [255, 214, 120] : [70, 60, 66];
     return d < 1.2 ? [255, 200, 87] : d < 3.7 ? mix([232, 100, 70], [188, 54, 44], d / 3.7) : [104, 30, 34];
   });
+  // Baril : douves de bois, deux cercles de fer et une flamme.
+  const FLAME = ['...##...', '..###...', '..####..', '.######.', '.##..##.', '.##..##.', '..####..'];
+  paint(T.kegSide, (x, y) => {
+    if ((y > 4 && y < 8) || (y > 23 && y < 27)) return y === 5 || y === 24 ? [58, 62, 76] : [104, 110, 128];
+    const r = Math.floor((22 - y) / 2), c = Math.floor((x - 8) / 2);
+    if (r >= 0 && r < 7 && FLAME[r][c] === '#') return r > 3 ? [255, 214, 120] : [255, 128, 52];
+    return x % 8 === 7 ? [84, 48, 30] : mix([138, 84, 48], [176, 114, 68], step(n16(x, y) * 0.6 + ((x >> 3) % 2) * 0.4, 4));
+  });
+  // Super TNT : bâtons dorés, bande violette.
+  paint(T.superSide, (x, y) => {
+    if (y < 9 || y > 22) { const u = x % 8; return u === 7 ? [128, 74, 20] : mul(mix([222, 138, 34], [255, 206, 92], step(1 - Math.abs(u - 3) / 5, 4)), y > 28 || y < 3 ? 0.8 : 1); }
+    if (y === 9 || y === 22) return [255, 246, 220];
+    const r = Math.floor((20 - y) / 2), k = Math.floor((x - 4) / 2);
+    return r >= 0 && r < 5 && TNT_TEXT[r][k] === '#' ? [255, 224, 110] : [98, 40, 138];
+  });
+  // Mégabombe : métal sombre entre deux bandes de danger.
+  const MEGA_TEXT = ['#.#.###.###.###', '###.#...#...#.#', '###.##..#.#.###', '#.#.#...#.#.#.#', '#.#.###.###.#.#'];
+  paint(T.megaSide, (x, y) => {
+    if (y < 7 || y > 24) return (x + y) % 16 < 8 ? [250, 200, 50] : [34, 32, 40];
+    const r = Math.floor((20 - y) / 2), k = Math.floor((x - 1) / 2);
+    return r >= 0 && r < 5 && MEGA_TEXT[r][k] === '#' ? [255, 92, 66] : y === 7 || y === 24 ? [96, 102, 120] : mix([48, 50, 64], [66, 70, 88], step(n8(x, y), 3));
+  });
   /** Bois plus foncé, à fil horizontal : barrières, portillons, échelles. */
   const timber = (x: number, y: number): RGB => mix([142, 94, 52], [182, 128, 76], step(n16(x * 0.25, y) * 0.6 + n4(x, y) * 0.4, 5));
   paint(T.timber, timber);

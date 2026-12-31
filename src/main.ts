@@ -1,7 +1,8 @@
 import './fonts.css';
 import './style.css';
 import * as THREE from 'three';
-import { AIR, BED, BEDROCK, BEDS, BLOCKS, BRAZIER, CAMPFIRE, CANDLE, DOOR, FLUE, GATE, HEARTH, IS_FREE, IS_RAIL, itemOf, LADDER, POST, RAIL, SIGN, SWITCH, TABLE_LAMP, TNT, TORCH, TRAIN, TRAPDOOR, WAGON, WATER } from './blocks';
+import { AIR, BED, BEDROCK, BEDS, BLOCKS, BOMBS, BRAZIER, CAMPFIRE, CANDLE, craterWidth, DOOR, DRILL, FLUE, GATE, HEARTH, IS_FREE, IS_RAIL, itemOf, KEG, LADDER, MEGA, POST, RAIL, SIGN, SUPER, SWITCH, TABLE_LAMP, TNT, TORCH, TRAIN, TRAPDOOR, WAGON, WATER } from './blocks';
+import { Drill, WAYS } from './drill';
 import { Fluid } from './fluid';
 import { Hotbar } from './hotbar';
 import { Input, type Actions } from './input';
@@ -47,6 +48,7 @@ async function boot(): Promise<void> {
   let hasGame = !!saved?.row.player;
   const player = new Player(world);
   let playing = false, ready = false, waiting = '', target: { block: ReturnType<World['raycast']>; car: Car | null } = { block: null, car: null };
+  const drill = new Drill();
 
   // ---- Sauvegarde automatique ----
   const dirty = new Set<number>();
@@ -107,10 +109,10 @@ async function boot(): Promise<void> {
       lost: (at, kind) => { view.burst(at.x - 0.5, at.y, at.z - 0.5, BLOCKS[kind].color); thud('break'); },
       coupled: () => thud('place'), bump: v => { if (v > 4) thud('break'); },
     });
-    tnt = new Explosives(w, (at, debris) => {
-      const d = Math.hypot(at.x - player.x, at.y - player.y - 1, at.z - player.z);
-      view.blast(at.x, at.y, at.z, debris); boom(d); player.blast(at.x, at.y, at.z);
-      if (!calm) shake = Math.max(shake, Math.min(1, 6 / (d + 3)));
+    tnt = new Explosives(w, (at, debris, id) => {
+      const power = BOMBS[id].radius / BOMBS[TNT].radius, d = Math.hypot(at.x - player.x, at.y - player.y - 1, at.z - player.z);
+      view.blast(at.x, at.y, at.z, debris, power); boom(d, power); player.blast(at.x, at.y, at.z, 9 * power);
+      if (!calm) shake = Math.max(shake, Math.min(1.6, (6 * power) / (d + 3)));
     });
     w.history.cancel = s => tnt.cancel(s);
   };
@@ -259,6 +261,14 @@ async function boot(): Promise<void> {
   setEyes(prefs.eyes);
   // Après être monté ou avoir posé une voiture, garder le bouton enfoncé ne doit plus rien poser.
   let lastPlace = 0, spent = false;
+  /** La foreuse creuse devant le personnage, quel que soit le geste : clic, doigt ou bouton. */
+  const dig = () => {
+    const now = performance.now(), s = drill.aim(world, player, now);
+    if (!s) return;
+    const out = drill.dig(world, player, s, now);
+    for (let i = 0; i < Math.min(3, out.length); i++) { const b = out[Math.floor(Math.random() * out.length)]; view.burst(b.x, b.y, b.z, BLOCKS[b.id].color); }
+    thud('break');
+  };
   const act: Actions['act'] = (kind, at) => {
     if (!playing || asleep || writer.open) return;
     placeCamera(); if (kind !== 'pick') view.avatar.swing();
@@ -269,6 +279,7 @@ async function boot(): Promise<void> {
       spent = false;
     }
     if (kind === 'light' && ride) { leave(); return; }
+    if (hotbar.held === DRILL && kind === 'break') { dig(); return; }
     const held = hotbar.held, { block: hit, car } = aim(at, kind === 'break' && held === WATER);
     if (car) {
       if (kind === 'break') { const p = trains.pose(car); trains.remove(car); view.burst(p.x - 0.5, p.y, p.z - 0.5, BLOCKS[car.kind].color); thud('break'); }
@@ -278,8 +289,10 @@ async function boot(): Promise<void> {
       hasEdit();
       return;
     }
+    if (held === DRILL && kind === 'place') { dig(); return; }
     if (!hit) return;
-    if (hit.id === TNT && (kind === 'light' || (kind === 'place' && held !== TNT))) { tnt.light(hit.x, hit.y, hit.z); thud('place'); return; }
+    // Toucher une TNT l'allume ; les explosifs plus forts attendent le bouton Allumer ou la touche E.
+    if (hit.id in BOMBS && (kind === 'light' || (kind === 'place' && hit.id === TNT && held !== TNT))) { tnt.light(hit.x, hit.y, hit.z); thud('place'); return; }
     if ((kind === 'light' || kind === 'place') && canOpen(hit.id)) { spent = true; useDoor(hit.x, hit.y, hit.z); return; }
     if (kind === 'light' || kind === 'place') {
       if (isBed(hit.id)) { spent = true; lieDown(hit.x, hit.y, hit.z); return; }
@@ -350,6 +363,8 @@ async function boot(): Promise<void> {
   const tips: Record<number, () => string> = {
     [WATER]: () => "L'eau s'écoule toute seule. Pour la retirer, casse le bloc où tu l'as posée en gardant l'eau en main.",
     [TNT]: () => (input.touch ? 'Pose la TNT, vise-la, puis touche Allumer. Recule !' : 'Pose la TNT, vise-la, puis appuie sur E pour allumer la mèche. Recule !'),
+    ...Object.fromEntries([KEG, SUPER, MEGA].map(id => [id, () => `${BLOCKS[id].name} : cratère d'environ ${craterWidth(id)} blocs de large. ${input.touch ? 'Vise-la, touche Allumer' : 'Vise-la, appuie sur E'}, puis éloigne-toi : ${BOMBS[id].fuse} secondes.`.replaceAll('Vise-la', id === KEG ? 'Vise-le' : 'Vise-la')])),
+    [DRILL]: () => (input.touch ? 'Garde Casser enfoncé et avance : la foreuse creuse une galerie de 3 sur 3. Regarde vers le bas ou le haut pour une pente.' : 'Garde le clic enfoncé et avance : la foreuse creuse une galerie de 3 sur 3. Regarde vers le bas ou le haut pour une pente.'),
     [RAIL]: () => 'Pose les rails les uns à côté des autres : virages et pentes se font tout seuls.',
     [TRAIN]: () => (input.touch ? 'Pose la locomotive sur un rail, puis touche-la avec un bloc en main pour monter, ou vise-la et touche Monter à bord.' : 'Pose la locomotive sur un rail, vise-la, puis appuie sur E pour monter.'),
     [WAGON]: () => 'Pose le wagon sur un rail, ou vise un train pour l\'accrocher au bout.',
@@ -464,7 +479,7 @@ async function boot(): Promise<void> {
     const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
     // L'écran « Mon personnage » cache tout le monde : inutile de le dessiner derrière.
     if (ready && character.open) return;
-    view.stream(player.x, player.z, ready ? (input.touch ? 5 : 7) : 24);
+    view.stream(player.x, player.z, ready ? (input.touch ? 5 : 7) : 24, tnt.busy);
     if (!ready) {
       const p = view.progress(player.x, player.z);
       $('status').textContent = `Création du monde ${Math.round(p * 100)} %`;
@@ -499,11 +514,17 @@ async function boot(): Promise<void> {
       placeCamera();
       if (!hasGame) { view.camera.position.set(player.x, player.y + EYE + 9, player.z); view.camera.rotation.set(-0.2, player.yaw + drift * 0.03, 0); }
     }
-    view.highlight(target.block, target.car && trains.pose(target.car)); view.trains.sync(trains); view.showCharges(tnt.charges);
-    const use = ride ? 'Descendre' : target.car ? 'Monter à bord' : target.block?.id === TNT ? 'Allumer' : target.block ? useOf(target.block.id) : '';
-    const say = use === 'Allumer' && target.block?.id === TNT ? 'allumer la mèche' : use.toLowerCase();
-    if (use + say !== useShown) {
-      useShown = use + say; $('b-fire').textContent = use; $('hint').textContent = 'E : ' + say;
+    const drilling = playing && hotbar.held === DRILL && !target.car, slice = drilling ? drill.aim(world, player, now) : null, bomb = target.block && target.block.id in BOMBS ? target.block : null;
+    if (drilling) view.highlightSlice(slice); else view.highlight(target.block, target.car && trains.pose(target.car));
+    const lit = tnt.charges.reduce<(typeof tnt.charges)[number] | null>((a, c) => (a && BOMBS[a.id].radius >= BOMBS[c.id].radius ? a : c), null);
+    view.showRange(bomb ? { x: bomb.x + 0.5, y: bomb.y + 0.5, z: bomb.z + 0.5, id: bomb.id } : lit);
+    view.trains.sync(trains); view.showCharges(tnt.charges);
+    const use = ride ? 'Descendre' : target.car ? 'Monter à bord' : bomb ? 'Allumer' : target.block ? useOf(target.block.id) : '';
+    const info = bomb && !ride ? `${BLOCKS[bomb.id].name} : cratère de ${craterWidth(bomb.id)} blocs` : slice && !use ? WAYS[slice.way] : '';
+    if (use + info !== useShown) {
+      useShown = use + info; $('b-fire').textContent = use;
+      $('hint').textContent = bomb ? (input.touch ? info : `E : allumer. ${info}`) : info || `E : ${use.toLowerCase()}`;
+      document.body.classList.toggle('info', !!info);
       document.body.classList.toggle('can-use', !!use); document.body.classList.toggle('riding', use === 'Descendre');
     }
     dim(undoButton, !world.history.canUndo); dim(redoButton, !world.history.canRedo);

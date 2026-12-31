@@ -42,7 +42,7 @@ button { cursor: pointer; border: 0; touch-action: manipulation; }
 #b-fire { visibility: hidden; background: #ffd257 !important; color: #3a2200; }
 .can-use #b-fire { visibility: visible; }
 #hint { position: absolute; left: 50%; top: calc(50% + 26px); translate: -50%; padding: 4px 12px; border-radius: 10px; background: var(--glass); display: none; }
-.can-use:not(.touch):not(.riding) #hint { display: block; }
+.can-use:not(.touch):not(.riding) #hint, .info #hint { display: block; width: max-content; max-width: 80vw; text-align: center; }
 #b-up { grid-column: 2; }
 #b-down { grid-column: 2; visibility: hidden; }
 .flying #b-down { visibility: visible; }
@@ -75,7 +75,7 @@ button { cursor: pointer; border: 0; touch-action: manipulation; }
 #lib-grid button[aria-pressed=true] { background: #fff; box-shadow: 0 0 0 3px var(--sun); }
 .library .pad, .library #cross, .library #hint, .library #label, .library #b-view, .library #b-pause { display: none; }
 .touch #lib { bottom: calc(10px + var(--b)); top: calc(72px + var(--t)); height: auto; max-height: 545px; }
-@media (max-width: 660px) { .touch #lib { top: calc(126px + var(--t)); } #lib-tabs button { font-size: 14px; padding: 0 3px; } }
+@media (max-width: 660px) { .touch #lib { top: calc(126px + var(--t)); } #lib-tabs button { font-size: 14px; padding: 0 3px; } #lib-families button { font-size: 14px; padding: 0 4px; } }
 
 /* Panneau : en haut de l'écran, pour rester visible au-dessus du clavier du téléphone. */
 #sign { position: absolute; left: 50%; translate: -50%; top: calc(12px + var(--t)); width: min(340px, 100vw - 24px); padding: 14px; border-radius: 22px; background: var(--paper); color: var(--ink); pointer-events: auto; display: grid; gap: 10px; font-weight: 800; }

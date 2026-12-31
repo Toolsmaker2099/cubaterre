@@ -41,7 +41,9 @@ export const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, COBBLE = 4, SAND = 5, SNOW
   /** + d (côté du mur). */
   GARLAND = 281,
   /** Douze teintes, dans l'ordre de HUES. */
-  LIGHT = 285;
+  LIGHT = 285,
+  /** Explosifs plus forts que la TNT, puis la foreuse (un outil, jamais dans la grille). 200 à 209 leur sont réservés. */
+  KEG = 200, SUPER = 201, MEGA = 202, DRILL = 203;
   // Prochains identifiants libres : 199, 297 à 299, puis dès 340 (200 à 209 réservés aux explosifs, 300 à 339 aux aiguillages). Les morceaux sont en 16 bits.
 
 /** Les douze teintes : nom, accord au masculin et au féminin, couleur. L'ordre est enregistré dans les sauvegardes. */
@@ -66,8 +68,9 @@ export const T = {
   flame: 60, ember: 64, ash: 65, iron: 66, shade: 67, lampGlass: 68, soot: 69,
   /** Douze couches, dans l'ordre de HUES. */
   light: 70,
+  kegSide: 82, superSide: 83, megaSide: 84,
 } as const;
-export const LAYERS = 82;
+export const LAYERS = 85;
 
 export type Pass = 'opaque' | 'cutout' | 'glass' | 'water';
 export interface BlockDef {
@@ -119,6 +122,10 @@ BLOCKS[LANTERN] = { ...def('Lanterne', T.lantern, T.lantern, T.lantern, 0xffd27a
 BLOCKS[WATER] = def('Eau', T.water, T.water, T.water, 0x3f9fc8, 'water');
 BLOCKS[BEDROCK] = def('Socle', T.bedrock, T.bedrock, T.bedrock, 0x3a3444);
 BLOCKS[TNT] = def('TNT', T.tntTop, T.tntSide, T.tntTop, 0xe2543a);
+BLOCKS[KEG] = def('Baril de poudre', T.planks, T.kegSide, T.planks, 0x9a6238);
+BLOCKS[SUPER] = def('Super TNT', T.tntTop, T.superSide, T.tntTop, 0x7a3fa0);
+BLOCKS[MEGA] = def('Mégabombe', T.concrete + 2, T.megaSide, T.concrete + 2, 0x3a3d4c);
+BLOCKS[DRILL] = { ...def('Foreuse', 0, 0, 0, 0xf4b63f), solid: false, opaque: false };
 for (let i = 0; i < 7; i++) BLOCKS[FLOW + i] = BLOCKS[WATER];
 const rail: BlockDef = { ...def('Rail', T.railStraight, T.railMetal, T.railMetal, 0x9a8f82, 'cutout'), solid: false };
 for (let i = 0; i < 10; i++) BLOCKS[RAIL + i] = rail;
@@ -183,10 +190,11 @@ export const LIBRARY: Tab[] = [
   ] },
   { name: 'Couleurs', ids: [], families: [hues('Laine', WOOL, 'f'), hues('Béton', CONCRETE, 'm'), hues('Verre coloré', STAINED, 'm'), hues('Lumineux', LIGHT, 'm')] },
   { name: 'Objets', ids: [], families: [
-    { name: 'Divers', ids: [TNT, RAIL, TRAIN, WAGON, SIGN], short: ['TNT', 'Rail', 'Locomotive', 'Wagon', 'Panneau'] },
+    { name: 'Divers', ids: [RAIL, TRAIN, WAGON, DRILL, SIGN], short: ['Rail', 'Locomotive', 'Wagon', BLOCKS[DRILL].name, 'Panneau'] },
     { name: 'Lumières', ids: [TORCH, LANTERN, CANDLE, TABLE_LAMP, HANGING_LAMP, POST, GARLAND], short: ['Torche', 'Lanterne', 'Bougie', 'Lampe à poser', 'Lampe suspendue', 'Lampadaire', 'Guirlande'] },
     { name: 'Feux', ids: [CAMPFIRE, HEARTH, FLUE, BRAZIER], short: ['Feu de camp', 'Cheminée', 'Conduit', 'Brasero'] },
     { name: 'Lits', ids: BEDS.map((_, i) => BED + 8 * i), short: BEDS.map(h => cap(HUES[h].m)) },
+    { name: 'Explosifs', ids: [TNT, KEG, SUPER, MEGA], short: [TNT, KEG, SUPER, MEGA].map(id => BLOCKS[id].name) },
   ] },
 ];
 /** Tout ce que le joueur peut mettre dans sa barre. */
@@ -203,7 +211,7 @@ export const itemOf = (id: number): number => BLOCKS[id]?.item ?? id;
 /** Un oui ou non par identifiant ; les numéros non utilisés valent 0. */
 const table = (fn: (b: BlockDef, id: number) => boolean | undefined) => Uint8Array.from({ length: BLOCKS.length }, (_, i) => (BLOCKS[i] && fn(BLOCKS[i], i) ? 1 : 0));
 /** Objets qui ne vont jamais dans la grille. */
-export const IS_ITEM = table((_, id) => id === TRAIN || id === WAGON);
+export const IS_ITEM = table((_, id) => id === TRAIN || id === WAGON || id === DRILL);
 export const IS_OPAQUE = table(b => b.opaque);
 export const IS_SOLID = table(b => b.solid);
 export const IS_WATER = table(b => b.pass === 'water');
@@ -219,6 +227,13 @@ for (const [from, n] of [[TORCH, 5], [CANDLE, 4], [CAMPFIRE, 1], [HEARTH, 4], [B
   for (let i = 0; i < n; i++) { SWITCH[from + i] = from + i + n; SWITCH[from + i + n] = from + i; }
 /** Case libre pour un nouveau bloc. */
 export const IS_FREE = table((b, id) => id === AIR || b.pass === 'water');
+
+/** Explosifs : rayon du cratère en blocs et durée de la mèche en secondes. */
+export const BOMBS: Record<number, { radius: number; fuse: number }> = {
+  [TNT]: { radius: 3.9, fuse: 3 }, [KEG]: { radius: 6, fuse: 4 }, [SUPER]: { radius: 9, fuse: 5 }, [MEGA]: { radius: 14, fuse: 7 },
+};
+/** Largeur approximative du cratère, à annoncer au joueur. */
+export const craterWidth = (id: number): number => Math.round(BOMBS[id].radius * 2);
 /** 8 pour une source, 7 à 1 pour l'eau courante, 0 sinon. */
 export const waterLevel = (id: number): number => (id === WATER ? 8 : id >= FLOW && id < FLOW + 7 ? 7 - (id - FLOW) : 0);
 /** Hauteur de la surface dans la case. */
