@@ -1,8 +1,8 @@
 import { AIR, BARRIER, BED, BEDS, BEDROCK, BLOCKS, BRIDGE, BUTTON, DOOR, FENCE, FLOW, GARLAND, GATE, HEARTH, IS_FREE, IS_ITEM, IS_RAIL, IS_SHAPED, itemOf, LADDER, LEVER, MATERIALS, SIGN, SIGNAL, SLAB, STAIRS, SWITCH, TORCH, TRAPDOOR, WATER } from './blocks';
 import { WIRED } from './objects';
 import { isJunction, isSwitch, railKind, routesOf, SHAPES } from './rails';
-import { H } from './terrain';
-import type { SavedSign, Vec, World } from './world';
+import { H, idx } from './terrain';
+import { chunkKey, mod, type SavedSign, type Vec, type World } from './world';
 
 /** Formes, transformations et morceaux de monde pour les outils « Construire ». Rien ici ne modifie le monde. */
 export interface Cell extends Vec { id: number }
@@ -115,6 +115,45 @@ export function level(w: World, a: Vec, b: Vec): Cell[] {
     if (hole) for (let k = a.y - 1; k > 0 && k > a.y - 24 && IS_FREE[w.get(x, k, z)]; k--) s.put(x, k, z, under);
   }
   return s.list;
+}
+
+/** Au-delà, un trou se comble en plusieurs fois : tout doit tenir dans un seul coup à annuler. */
+export const MOST_FILL = 60_000;
+/**
+ * Cases vidées par les joueurs, à remettre comme dans le terrain d'origine. Un seul point : le trou qui touche cette case.
+ * Deux points : les trous ouverts vers le haut entre ces deux coins. Ce qui est construit n'est jamais remplacé, et une voie garde son passage.
+ */
+export function hollow(w: World, a: Vec, b?: Vec): Cell[] {
+  const born = new Map<number, Uint16Array | null>(), out: Cell[] = [], seen = new Set<number>(), [x0, x1] = b ? span(a.x, b.x) : [a.x - LONG, a.x + LONG], [z0, z1] = b ? span(a.z, b.z) : [a.z - LONG, a.z + LONG];
+  const free = (id: number) => id === AIR || (id >= FLOW && id < FLOW + 7), W = x1 - x0 + 1, D = z1 - z0 + 1;
+  const rails = (x: number, y: number, z: number) => { for (let k = 0; k <= 3; k++) for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (IS_RAIL[w.get(x + i, y - k, z + j)]) return true; return false; };
+  /** Bloc d'origine qui manque ici, ou AIR s'il ne manque rien. */
+  const lost = (x: number, y: number, z: number): number => {
+    if (y < 1 || y >= H || x < x0 || x > x1 || z < z0 || z > z1) return AIR;
+    const key = chunkKey(x >> 4, z >> 4), i = idx(mod(x), y, mod(z)), e = w.edits.get(key);
+    if (!e?.has(i) || !w.chunks.has(key) || !free(w.get(x, y, z))) return AIR;
+    let d = born.get(key);
+    if (!d) born.set(key, (d = w.terrain.generate(x >> 4, z >> 4)));
+    return d[i] !== AIR && !rails(x, y, z) ? d[i] : AIR;
+  };
+  const add = (x: number, y: number, z: number): void => {
+    const k = ((x - x0) * D + z - z0) * H + y;
+    if (x < x0 || x > x1 || z < z0 || z > z1 || seen.has(k) || seen.size > MOST_FILL * 8) return;
+    seen.add(k);
+    const id = lost(x, y, z);
+    if (id !== AIR && out.length < MOST_FILL) out.push({ x, y, z, id });
+  };
+  if (b) for (let i = 0; i < W; i++) for (let j = 0; j < D; j++) {
+    // On descend depuis le ciel jusqu'à la première case occupée.
+    for (let y = H - 1; y > 0 && free(w.get(x0 + i, y, z0 + j)); y--) if (lost(x0 + i, y, z0 + j) !== AIR) { add(x0 + i, y, z0 + j); break; }
+  } else {
+    // Le doigt touche souvent le bord, juste à côté du trou.
+    let best = Infinity, at: Vec | null = null;
+    for (let x = -4; x <= 4; x++) for (let y = -4; y <= 4; y++) for (let z = -4; z <= 4; z++) { const d = x * x + y * y + z * z; if (d < best && lost(a.x + x, a.y + y, a.z + z) !== AIR) { best = d; at = { x: a.x + x, y: a.y + y, z: a.z + z }; } }
+    if (at) add(at.x, at.y, at.z);
+  }
+  for (let i = 0; i < out.length; i++) { const { x, y, z } = out[i]; for (let q = 0; q < 27; q++) add(x + (q % 3) - 1, y + (Math.floor(q / 3) % 3) - 1, z + Math.floor(q / 9) - 1); }
+  return out;
 }
 
 // ---- Tourner et retourner ----

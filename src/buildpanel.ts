@@ -26,10 +26,11 @@ const ICONS: Record<Exclude<ToolId, 'coller'>, () => Cell[]> = {
   boite: () => cuboid(at(0, 1, 0), at(4, 1, 4), 4, PLANKS, 'murs'), rond: () => cylinder(at(0, 1, 0), at(3, 1, 0), 1, STONE, false), tour: () => cylinder(at(0, 1, 0), at(2, 1, 0), 8, STONE, false),
   dome: () => dome(at(0, 1, 0), at(4, 1, 0), GLASS, false), toit: () => [...cuboid(at(1, 1, 1), at(5, 1, 5), 1, PLANKS), ...roof(at(0, 2, 0), at(6, 2, 6), BRICKS, false)],
   remplacer: () => half(wall(at(0, 1, 0), at(5, 1, 0), 4, PLANKS), BRICKS), vider: () => [...cuboid(at(0, 1, 0), at(5, 1, 5), 1, GRASS), ...cuboid(at(0, 2, 0), at(5, 1, 5), 2, GRASS, 'murs')].filter(c => !(c.y > 1 && (c.x === 0 || c.z === 0))),
-  aplanir: () => [...cuboid(at(0, 1, 0), at(5, 1, 5), 1, GRASS), ...cuboid(at(4, 2, 4), at(5, 2, 5), 2, WOOL + 4)], pipette: () => [{ ...at(0, 1, 0), id: WOOL + 8 }],
+  aplanir: () => [...cuboid(at(0, 1, 0), at(5, 1, 5), 1, GRASS), ...cuboid(at(4, 2, 4), at(5, 2, 5), 2, WOOL + 4)], combler: () => cuboid(at(0, 1, 0), at(5, 1, 5), 2, GRASS).map(c => (c.x > 0 && c.x < 4 && c.z > 0 && c.z < 4 && c.y > 1 ? { ...c, id: WOOL + 5 } : c)),
+  pipette: () => [{ ...at(0, 1, 0), id: WOOL + 8 }],
   copier: () => [...cuboid(at(0, 1, 0), at(1, 1, 1), 2, PLANKS), ...cuboid(at(4, 1, 0), at(5, 1, 1), 2, WOOL + 9)], miroir: () => [...cuboid(at(0, 1, 0), at(0, 1, 0), 3, BRICKS), { ...at(1, 1, 0), id: BRICKS }, ...cuboid(at(3, 1, 0), at(3, 1, 0), 4, WOOL + 9), ...cuboid(at(6, 1, 0), at(6, 1, 0), 3, BRICKS), { ...at(5, 1, 0), id: BRICKS }],
 };
-const GROUPS: [string, Exclude<ToolId, 'coller'>[]][] = [['Poser vite', ['ligne', 'mur', 'sol', 'boite', 'rond', 'tour', 'dome', 'toit']], ['Modifier vite', ['remplacer', 'vider', 'aplanir', 'pipette']], ['Réutiliser', ['copier', 'miroir']]];
+const GROUPS: [string, Exclude<ToolId, 'coller'>[]][] = [['Poser vite', ['ligne', 'mur', 'sol', 'boite', 'rond', 'tour', 'dome', 'toit']], ['Modifier vite', ['remplacer', 'vider', 'aplanir', 'combler', 'pipette']], ['Réutiliser', ['copier', 'miroir']]];
 
 export interface BuildHooks {
   opened(open: boolean): void; allowed(): boolean;
