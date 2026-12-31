@@ -11,7 +11,7 @@ import { boom, chuff, sound, thud, unlockSound, whistle } from './sound';
 import { CharacterScreen } from './character';
 import { Cloud } from './cloud';
 import { loadPrefs, local, savePrefs, Store, toEdits, type SavedPlayer } from './storage';
-import { CS, H, SEA } from './terrain';
+import { CS, H, type Kind } from './terrain';
 import { blockIcon } from './textures';
 import { Explosives } from './tnt';
 import { isCar, Trains, wrapAngle, type Car } from './trains';
@@ -40,8 +40,8 @@ async function boot(): Promise<void> {
   };
   const saved = await newest().catch(e => { console.warn(e); return null; });
   /** Monde ouvert. `stored` : il existe déjà sur l'appareil ; un monde jamais joué n'est pas enregistré. */
-  let current = { id: saved?.row.id ?? crypto.randomUUID(), name: saved?.row.name ?? 'Mon monde', seed: saved?.row.seed ?? FIRST_SEED, stored: !!saved };
-  let world = new World(current.seed, saved ? toEdits(saved.chunks) : undefined);
+  let current = { id: saved?.row.id ?? crypto.randomUUID(), name: saved?.row.name ?? 'Mon monde', seed: saved?.row.seed ?? FIRST_SEED, kind: saved?.row.kind ?? 'varie' as Kind, stored: !!saved };
+  let world = new World(current.seed, saved ? toEdits(saved.chunks) : undefined, current.kind);
   let hasGame = !!saved?.row.player;
   const player = new Player(world);
   let slot = saved?.row.player?.slot ?? 0, playing = false, ready = false, waiting = '', target: { block: ReturnType<World['raycast']>; car: Car | null } = { block: null, car: null };
@@ -84,7 +84,7 @@ async function boot(): Promise<void> {
     const t = world.terrain;
     for (let i = 0; i < 4000; i++) {
       const r = 3 * Math.sqrt(i), a = i * 2.4, x = Math.round(r * Math.cos(a)), z = Math.round(r * Math.sin(a)), h = t.height(x, z);
-      if (h > SEA + 2 && h < 48 && Math.abs(t.climate(x, z)) < 0.2) {
+      if (t.start(x, z)) {
         const c = world.ensure(x >> 4, z >> 4);
         const top = c.top[(x & 15) + (z & 15) * CS];
         if (top === h + 1) { Object.assign(player, { x: x + 0.5, y: top + 0.01, z: z + 0.5, vx: 0, vy: 0, vz: 0, yaw: 0.6, pitch: -0.08, flying: false }); return; }
@@ -115,11 +115,11 @@ async function boot(): Promise<void> {
   };
   settle(saved);
   /** Change de monde. L'ancien doit déjà être enregistré. Sans `o`, crée un monde neuf. */
-  const show = (o: Opened | null, name = 'Mon monde', seed = Math.floor(Math.random() * 1e9)) => {
+  const show = (o: Opened | null, name = 'Mon monde', seed = Math.floor(Math.random() * 1e9), kind: Kind = 'varie') => {
     ready = false; dirty.clear(); trainsEdited = false; clearTimeout(timer); timer = 0;
-    current = o ? { id: o.row.id, name: o.row.name, seed: o.row.seed, stored: true } : { id: crypto.randomUUID(), name, seed, stored: false };
+    current = o ? { id: o.row.id, name: o.row.name, seed: o.row.seed, kind: o.row.kind ?? 'varie', stored: true } : { id: crypto.randomUUID(), name, seed, kind, stored: false };
     hasGame = !!o?.row.player;
-    world = new World(current.seed, o ? toEdits(o.chunks) : undefined);
+    world = new World(current.seed, o ? toEdits(o.chunks) : undefined, current.kind);
     if (o) local.set('monde', current.id);
     settle(o); select(o?.row.player?.slot ?? 0); refreshMenu(); void worlds.refresh();
   };
@@ -133,12 +133,14 @@ async function boot(): Promise<void> {
     const r = canvas.getBoundingClientRect();
     ray.setFromCamera(at ? new THREE.Vector2(((at.x - r.left) / r.width) * 2 - 1, 1 - ((at.y - r.top) / r.height) * 2) : new THREE.Vector2(), view.camera);
     const { origin, direction } = ray.ray, eye = new THREE.Vector3(player.x, player.y + EYE, player.z);
-    let from = eye, dir = direction;
+    let from = eye, dir = direction, reach = REACH;
     // De face, le centre de l'écran montre le personnage : on vise alors ce que lui regarde.
     if (prefs.eyes === 'face' && !at) dir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(player.pitch, player.yaw, 0, 'YXZ'));
+    // Un doigt vise ce qu'il touche, même si la caméra est loin et que le bloc est devant le personnage.
+    else if (at) { from = origin; reach += Math.max(0, eye.sub(origin).dot(direction)); }
     // En vue extérieure, le rayon part de la hauteur du personnage, pas des blocs situés entre lui et la caméra.
     else from = origin.addScaledVector(direction, Math.max(0, eye.sub(origin).dot(direction)));
-    const block = world.raycast(from, dir, REACH, water), car = trains.pick(from, dir, REACH, ride);
+    const block = world.raycast(from, dir, reach, water), car = trains.pick(from, dir, reach, ride);
     return car && (!block || car.t < block.t) ? { block: null, car: car.car } : { block, car: null };
   };
   const board = (car: Car) => {
@@ -176,14 +178,22 @@ async function boot(): Promise<void> {
       chuff(Math.hypot(p.x - player.x, p.y - player.y, p.z - player.z), Math.abs(trains.speed(c)));
     }
   };
-  const placeCamera = () => view.follow(player, EYE, prefs.eyes);
+  /** Zoom visé : gardé d'une partie à l'autre en vue extérieure, remis à 1 dans les yeux. `zoom` le rejoint en douceur. */
+  let scope = 1, zoom = prefs.zoom, zoomTimer = 0;
+  const zoomGoal = () => (prefs.eyes === 'yeux' ? scope : prefs.zoom);
+  const zoomBy = (k: number) => {
+    if (prefs.eyes === 'yeux') { scope = Math.max(1, Math.min(5, scope * k)); return; }
+    prefs.zoom = Math.max(0.3, Math.min(2.2, prefs.zoom * k));
+    clearTimeout(zoomTimer); zoomTimer = setTimeout(() => savePrefs(prefs), 400);
+  };
+  const placeCamera = () => view.follow(player, EYE, prefs.eyes, zoom);
   const setEyes = (e: Eyes) => { prefs.eyes = e; document.body.classList.toggle('front', e === 'face'); };
   setEyes(prefs.eyes);
   // Après être monté ou avoir posé une voiture, garder le bouton enfoncé ne doit plus rien poser.
   let lastPlace = 0, spent = false;
   const input = new Input(canvas, {
     look(dx, dy) {
-      const k = 0.0023 * prefs.sensitivity;
+      const k = 0.0023 * prefs.sensitivity / (prefs.eyes === 'yeux' ? zoom : 1);
       player.yaw -= dx * k; player.pitch = Math.max(-1.55, Math.min(1.55, player.pitch - dy * k));
     },
     act(kind, at) {
@@ -235,9 +245,10 @@ async function boot(): Promise<void> {
     toggleFly() { leave(); player.flying = !player.flying; if (player.flying) player.vy = 3; },
     changeView() {
       const next: Record<Eyes, Eyes> = { dos: 'face', face: 'yeux', yeux: 'dos' };
-      setEyes(next[prefs.eyes]); savePrefs(prefs);
+      setEyes(next[prefs.eyes]); savePrefs(prefs); scope = 1; zoom = zoomGoal();
       toast({ dos: 'Vue de derrière', face: 'Vue de face', yeux: 'Vue par ses yeux' }[prefs.eyes]);
     },
+    zoom: k => { if (playing) zoomBy(k); },
     slot: n => { if (n < PALETTE.length) select(n); },
     slotBy: d => select((slot + d + PALETTE.length) % PALETTE.length),
     pause: () => pause(),
@@ -334,7 +345,7 @@ async function boot(): Promise<void> {
   const worlds: WorldsMenu = new WorldsMenu(store, cloud, {
     current: () => current.id,
     open: async id => { if (id === current.id) return; await save(); const o = await store.load(id); if (o) show(o); },
-    create: async name => { await save(); show(null, name); hasGame = true; await save(); refreshMenu(); },
+    create: async (name, kind, seed) => { await save(); show(null, name, seed, kind); hasGame = true; await save(); refreshMenu(); },
     rename: async (id, name) => { if (id === current.id) { current.name = name; if (!current.stored) return; } await store.rename(id, name); cloud.push(); },
     remove: async id => { if (id === current.id) await save(); await store.remove(id); cloud.push(); if (id === current.id) await openLatest(); },
   });
@@ -370,6 +381,9 @@ async function boot(): Promise<void> {
       if (ride && (go.up || go.down || !trains.has(ride))) leave();
       trains.update(dt, ride, -go.z, go.fast);
       if (ride) followRide(dt); else { player.update(dt, go); puffAt += dt * 4; }
+      const zk = input.zoomKeys();
+      if (zk) zoomBy(Math.exp(zk * dt * 1.6));
+      zoom += (zoomGoal() - zoom) * (1 - Math.exp(-dt * 16));
       steam(); fluid.update(dt); tnt.update(dt); placeCamera();
       shake = Math.max(0, shake - dt * 2);
       if (shake) { view.camera.rotation.x += Math.sin(now / 17) * shake * 0.03; view.camera.rotation.z = Math.sin(now / 23) * shake * 0.03; }

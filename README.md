@@ -6,7 +6,7 @@ Jeu de construction par blocs, créatif et solo. Three.js + TypeScript, site sta
 - `npm run build` produit le site dans `dist/` (installable, jouable hors ligne).
 - `npm run build:lien` produit la version de test en un seul fichier dans `dist-lien/`.
 - `src/world.ts` : `World.apply()` est le seul point qui modifie un bloc. Le multijoueur s'y branchera (`'local'` / `'remote'`).
-- `src/terrain.ts` : relief déterministe à partir d'une graine. Le modifier change les mondes déjà créés.
+- `src/terrain.ts` : relief déterministe à partir d'une graine et d'un type (`KINDS`). Le modifier change les mondes déjà créés. Un numéro partagé (`D482913`) contient la lettre du type et la graine.
 - `src/storage.ts` : IndexedDB, plusieurs mondes ; pour chacun, graine + joueur + trains + blocs modifiés seulement. `src/worldsmenu.ts` : liste des mondes dans le menu.
 - `src/blocks.ts` : registre des blocs. Ne jamais renuméroter les identifiants.
 - `src/input.ts` : clavier, souris, tactile. `src/view.ts` et `src/mesher.ts` : affichage. `src/textures.ts` : textures dessinées par le code.
@@ -31,5 +31,6 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 - `src/cloud.ts` rapproche les mondes de l'appareil et leur copie dans le Worker Cloudflare « sauvegarde », partagé avec d'autres applis. Son adresse publique est dans `.env` ; vide, la fonction est masquée. Aucun secret dans ce dépôt.
 - Le joueur a un code (16 caractères, tiré au hasard). Sous ce code : le sommaire de ses mondes. Chaque monde est rangé sous un code calculé à partir du premier.
 - Dans le Worker, la ligne `cubaterre` de `APPS` autorise le site et limite un monde à 3 Mo compressés. Si l'adresse du jeu change, ajouter la nouvelle à `origins`.
+- Format d'un monde : `v: 1` pour le type « varie », `v: 2` avec `kind` pour les autres, afin qu'une ancienne version du jeu les refuse au lieu d'en changer le relief.
 - Deux appareils ont construit chacun de leur côté : les deux versions sont gardées, l'une sous le nom « … (copie) ».
 - Le KV gratuit accepte 1 000 écritures par jour, toutes applis comprises : garder des envois espacés.
