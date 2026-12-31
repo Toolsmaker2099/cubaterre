@@ -35,7 +35,7 @@ export default defineConfig(({ mode }) => {
   const single = mode === 'lien';
   return {
     base: './', // chemins relatifs : fonctionne à la racine comme sous /nom-du-depot/
-    define: { __PWA__: JSON.stringify(!single) },
+    define: { __PWA__: JSON.stringify(!single), __VERSION__: JSON.stringify(JSON.parse(readFileSync('package.json', 'utf8')).version) },
     publicDir: single ? false : 'public',
     plugins: single ? [installTags(false), viteSingleFile()] : [installTags(true), serviceWorker()],
     build: { target: 'es2022', outDir: single ? 'dist-lien' : 'dist', chunkSizeWarningLimit: 900 },
