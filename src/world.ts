@@ -1,5 +1,5 @@
 import { AIR, BEDROCK, BLOCKS, CASTS_SHADE, IS_ITEM, IS_RAIL, IS_SOLID, LANTERN, RAIL, WATER } from './blocks';
-import { CS, H, idx, Terrain } from './terrain';
+import { CS, H, idx, Terrain, type Kind } from './terrain';
 
 /** Une modification de bloc. C'est l'unité qui sera échangée sur le réseau quand le multijoueur arrivera. */
 export interface BlockEdit { x: number; y: number; z: number; id: number }
@@ -25,7 +25,7 @@ export class World {
   private listeners: EditListener[] = [];
   private loaders: ((c: Chunk) => void)[] = [];
 
-  constructor(readonly seed: number, edits = new Map<number, Map<number, number>>()) { this.terrain = new Terrain(seed); this.edits = edits; }
+  constructor(readonly seed: number, edits = new Map<number, Map<number, number>>(), kind?: Kind) { this.terrain = new Terrain(seed, kind); this.edits = edits; }
 
   onEdit(fn: EditListener): void { this.listeners.push(fn); }
   onLoad(fn: (c: Chunk) => void): void { this.loaders.push(fn); }
