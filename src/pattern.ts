@@ -1,4 +1,4 @@
-import { AIR, BARRIER, CHAIR, PAINTING, PAINTINGS, SHELF, SOFA, SOFAS, BED, BEDS, BEDROCK, BLOCKS, BRIDGE, BUTTON, DOOR, FENCE, FLOW, GARLAND, GATE, HEARTH, IS_FREE, IS_ITEM, IS_RAIL, IS_SHAPED, itemOf, LADDER, LEVER, MATERIALS, SIGN, SIGNAL, SLAB, STAIRS, SWITCH, TORCH, TRAPDOOR, WATER } from './blocks';
+import { AIR, BARRIER, CHAIR, PAINTING, PAINTINGS, SHELF, SOFA, SOFAS, BED, BEDS, BEDROCK, BLOCKS, BRIDGE, BUTTON, DOOR, FENCE, FLOW, GARLAND, GATE, GLASS, HEARTH, IS_FREE, IS_ITEM, IS_RAIL, IS_SHAPED, IS_WATER, itemOf, LADDER, LEVER, MATERIALS, SIGN, SIGNAL, SLAB, STAIRS, SWITCH, TORCH, TRAPDOOR, WATER } from './blocks';
 import { WIRED } from './objects';
 import { isJunction, isSwitch, railKind, routesOf, SHAPES } from './rails';
 import { H, idx } from './terrain';
@@ -153,6 +153,33 @@ export function hollow(w: World, a: Vec, b?: Vec): Cell[] {
     if (at) add(at.x, at.y, at.z);
   }
   for (let i = 0; i < out.length; i++) { const { x, y, z } = out[i]; for (let q = 0; q < 27; q++) add(x + (q % 3) - 1, y + (Math.floor(q / 3) % 3) - 1, z + Math.floor(q / 9) - 1); }
+  return out;
+}
+
+/**
+ * Assèche. Sans `b`, toute l'eau reliée à celle touchée ; avec `b`, seulement entre les deux coins : une paroi de verre retient alors l'eau d'à côté.
+ * null si l'eau est trop étendue, ou va plus loin que ce qui est chargé.
+ */
+export function drain(w: World, a: Vec, b?: Vec): Cell[] | null {
+  const [x0, x1] = b ? span(a.x, b.x) : [a.x - LONG, a.x + LONG], [z0, z1] = b ? span(a.z, b.z) : [a.z - LONG, a.z + LONG], out: Cell[] = [], seen = new Set<number>();
+  const add = (x: number, y: number, z: number): void => {
+    const k = ((x - x0) * (z1 - z0 + 1) + z - z0) * H + y;
+    if (x < x0 || x > x1 || z < z0 || z > z1 || y < 1 || y >= H || seen.has(k) || !IS_WATER[w.get(x, y, z)]) return;
+    seen.add(k); out.push({ x, y, z, id: AIR });
+  };
+  if (b) { const [y0, y1] = span(a.y, b.y); for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (let y = y0 - 1; y <= y1 + 1; y++) add(x, y, z); }
+  // Le doigt touche souvent le bord.
+  else for (let r = 0; r <= 2 && !out.length; r++) for (let x = -r; x <= r; x++) for (let y = -r; y <= r; y++) for (let z = -r; z <= r; z++) add(a.x + x, a.y + y, a.z + z);
+  for (let i = 0; i < out.length; i++) {
+    const c = out[i];
+    add(c.x, c.y + 1, c.z); add(c.x, c.y - 1, c.z);
+    for (const [u, v] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const x = c.x + u, z = c.z + v;
+      if (x >= x0 && x <= x1 && z >= z0 && z <= z1) { if (!b && !w.chunks.has(chunkKey(x >> 4, z >> 4))) return null; add(x, c.y, z); }
+      else if (!b) { if (IS_WATER[w.get(x, c.y, z)]) return null; } else if (IS_WATER[w.get(x, c.y, z)]) c.id = GLASS;
+    }
+    if (out.length > MOST_FILL) return null;
+  }
   return out;
 }
 

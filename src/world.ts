@@ -1,4 +1,4 @@
-import { AIR, BEDROCK, BLOCKS, CASTS_SHADE, DIM, GLOWS, IS_ITEM, IS_RAIL, IS_SHAPED, IS_SOLID, TINT, WATER } from './blocks';
+import { AIR, BEDROCK, BLOCKS, CASTS_SHADE, DIM, GLOWS, IS_ITEM, IS_RAIL, IS_SHAPED, IS_SOLID, IS_WATER, TINT, WATER } from './blocks';
 import { History } from './history';
 import { DX, DZ, isSwitch, routesOf, signalBoxes } from './rails';
 import { BEYOND } from './rules';
@@ -180,7 +180,7 @@ export class World {
   }
 
   /** Premier bloc touché par un rayon (parcours de grille). n = face touchée. `water` vise aussi les sources d'eau. h = hauteur du point touché dans la case. */
-  raycast(o: Vec, d: Vec, max: number, water = false): { x: number; y: number; z: number; id: number; nx: number; ny: number; nz: number; t: number; h: number } | null {
+  raycast(o: Vec, d: Vec, max: number, water: boolean | 'toute' = false): { x: number; y: number; z: number; id: number; nx: number; ny: number; nz: number; t: number; h: number } | null {
     let x = Math.floor(o.x), y = Math.floor(o.y), z = Math.floor(o.z), nx = 0, ny = 0, nz = 0, t = 0;
     const sx = Math.sign(d.x), sy = Math.sign(d.y), sz = Math.sign(d.z);
     const dx = Math.abs(1 / d.x), dy = Math.abs(1 / d.y), dz = Math.abs(1 / d.z);
@@ -192,7 +192,7 @@ export class World {
       if (IS_SHAPED[id]) {
         const hit = hitParts(aimParts(id, this.near(x, y, z)), o, d, x, y, z);
         if (hit && hit.t <= max) return { x, y, z, id, ...hit, h: o.y + d.y * hit.t - y };
-      } else if (IS_SOLID[id] || (water && id === WATER)) return { x, y, z, id, nx, ny, nz, t, h: o.y + d.y * t - y };
+      } else if (IS_SOLID[id] || (water && id === WATER) || (water === 'toute' && IS_WATER[id])) return { x, y, z, id, nx, ny, nz, t, h: o.y + d.y * t - y };
       // Un rail est tout plat : le rayon doit passer près de sa surface.
       if (IS_RAIL[id] && this.nearRail(o, d, routesOf(id)[0], x, y, z, t, Math.min(tx, ty, tz))) return { x, y, z, id, nx, ny, nz, t, h: 0 };
       // La lanterne d'un aiguillage est dans la case du dessus : la viser, c'est viser l'aiguillage.

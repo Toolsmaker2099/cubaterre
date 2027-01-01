@@ -1,4 +1,4 @@
-import { AIR, BLOCKS, BRICKS, CONCRETE, GLASS, GRASS, IS_SHAPED, PLANKS, STONE, WOOL } from './blocks';
+import { AIR, BLOCKS, BRICKS, CONCRETE, GLASS, GRASS, IS_SHAPED, PLANKS, STONE, WATER, WOOL } from './blocks';
 import { TOOLS, type Builder, type ToolId } from './builder';
 import { MODELS } from './models';
 import { cuboid, cylinder, dome, line, roof, wall, type Cell, type Clip } from './pattern';
@@ -27,10 +27,11 @@ const ICONS: Record<Exclude<ToolId, 'coller'>, () => Cell[]> = {
   dome: () => dome(at(0, 1, 0), at(4, 1, 0), GLASS, false), toit: () => [...cuboid(at(1, 1, 1), at(5, 1, 5), 1, PLANKS), ...roof(at(0, 2, 0), at(6, 2, 6), BRICKS, false)],
   remplacer: () => half(wall(at(0, 1, 0), at(5, 1, 0), 4, PLANKS), BRICKS), vider: () => [...cuboid(at(0, 1, 0), at(5, 1, 5), 1, GRASS), ...cuboid(at(0, 2, 0), at(5, 1, 5), 2, GRASS, 'murs')].filter(c => !(c.y > 1 && (c.x === 0 || c.z === 0))),
   aplanir: () => [...cuboid(at(0, 1, 0), at(5, 1, 5), 1, GRASS), ...cuboid(at(4, 2, 4), at(5, 2, 5), 2, WOOL + 4)], combler: () => cuboid(at(0, 1, 0), at(5, 1, 5), 2, GRASS).map(c => (c.x > 0 && c.x < 4 && c.z > 0 && c.z < 4 && c.y > 1 ? { ...c, id: WOOL + 5 } : c)),
+  assecher: () => cuboid(at(0, 1, 0), at(5, 1, 5), 2, GRASS).map(c => (c.x > 0 && c.x < 5 && c.z > 0 && c.z < 5 && c.y > 1 ? { ...c, id: c.x > 2 ? WATER : AIR } : c)),
   pipette: () => [{ ...at(0, 1, 0), id: WOOL + 8 }],
   copier: () => [...cuboid(at(0, 1, 0), at(1, 1, 1), 2, PLANKS), ...cuboid(at(4, 1, 0), at(5, 1, 1), 2, WOOL + 9)], miroir: () => [...cuboid(at(0, 1, 0), at(0, 1, 0), 3, BRICKS), { ...at(1, 1, 0), id: BRICKS }, ...cuboid(at(3, 1, 0), at(3, 1, 0), 4, WOOL + 9), ...cuboid(at(6, 1, 0), at(6, 1, 0), 3, BRICKS), { ...at(5, 1, 0), id: BRICKS }],
 };
-const GROUPS: [string, Exclude<ToolId, 'coller'>[]][] = [['Poser vite', ['ligne', 'mur', 'sol', 'boite', 'rond', 'tour', 'dome', 'toit']], ['Modifier vite', ['remplacer', 'vider', 'aplanir', 'combler', 'pipette']], ['Réutiliser', ['copier', 'miroir']]];
+const GROUPS: [string, Exclude<ToolId, 'coller'>[]][] = [['Poser vite', ['ligne', 'mur', 'sol', 'boite', 'rond', 'tour', 'dome', 'toit']], ['Modifier vite', ['remplacer', 'vider', 'aplanir', 'combler', 'assecher', 'pipette']], ['Réutiliser', ['copier', 'miroir']]];
 
 export interface BuildHooks {
   opened(open: boolean): void; allowed(): boolean;

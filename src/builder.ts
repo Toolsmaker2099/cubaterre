@@ -2,11 +2,11 @@ import { AIR, BEDROCK, BLOCKS, IS_FREE, itemOf, PLANKS } from './blocks';
 import type { Step } from './history';
 import { MODELS } from './models';
 import { hasText } from './objects';
-import { copy, cuboid, cylinder, dome, fills, hollow, level, line, LONG, mirrored, MOST, MOST_FILL, ordered, placed, reflect, remade, roof, rotated, touching, wall, type Cell, type Clip, type Fill, type Mirror } from './pattern';
+import { copy, cuboid, cylinder, dome, drain, fills, hollow, level, line, LONG, mirrored, MOST, MOST_FILL, ordered, placed, reflect, remade, roof, rotated, touching, wall, type Cell, type Clip, type Fill, type Mirror } from './pattern';
 import { facing } from './shapes';
 import type { Vec, World } from './world';
 
-export type ToolId = 'ligne' | 'mur' | 'sol' | 'boite' | 'rond' | 'tour' | 'dome' | 'toit' | 'remplacer' | 'vider' | 'aplanir' | 'combler' | 'pipette' | 'copier' | 'coller' | 'miroir';
+export type ToolId = 'ligne' | 'mur' | 'sol' | 'boite' | 'rond' | 'tour' | 'dome' | 'toit' | 'remplacer' | 'vider' | 'aplanir' | 'combler' | 'assecher' | 'pipette' | 'copier' | 'coller' | 'miroir';
 interface ToolInfo { name: string; /** Points à toucher. */ points: 1 | 2; /** On vise le bloc lui-même, pas la case devant lui. */ into?: true; help: [string, string?]; tall?: true; fill?: Fill[] }
 export const TOOLS: Record<ToolId, ToolInfo> = {
   ligne: { name: 'Ligne', points: 2, help: ['Touche le début', 'Touche la fin'] },
@@ -21,6 +21,7 @@ export const TOOLS: Record<ToolId, ToolInfo> = {
   vider: { name: 'Vider', points: 2, into: true, tall: true, help: ['Touche un coin de la zone', 'Touche le coin opposé'] },
   aplanir: { name: 'Aplanir', points: 2, into: true, help: ['Touche un coin, à la bonne hauteur', 'Touche le coin opposé'] },
   combler: { name: 'Combler', points: 1, into: true, help: ['Touche le fond ou le bord du trou'] },
+  assecher: { name: 'Assécher', points: 1, into: true, help: ['Touche l\'eau à retirer'] },
   pipette: { name: 'Pipette', points: 1, into: true, help: ['Touche un bloc pour le prendre en main'] },
   copier: { name: 'Copier', points: 2, into: true, tall: true, help: ['Touche un coin, tout en bas', 'Touche le coin opposé'] },
   coller: { name: 'Coller', points: 1, help: ['Touche l\'endroit où la poser'] },
@@ -57,7 +58,7 @@ export class Builder {
   private feet = 0;
   private source = AIR;
   private key = ''; private cache: Cell[] = [];
-  private jobs: { list: Cell[]; i: number; pass: number; step: Step | null; notes: [number, number, number, string][]; count: number }[] = [];
+  private jobs: { list: Cell[]; i: number; pass: number; step: Step | null; notes: [number, number, number, string][]; count: number; dry: boolean }[] = [];
   private middle: Vec | null = null;
   constructor(private world: World, private held: () => number) {}
   /** Change de monde. La copie en cours est gardée : on peut la coller ailleurs. */
@@ -65,6 +66,8 @@ export class Builder {
   /** Le monde a changé sous l'aperçu. */
   refresh(): void { this.key = ''; }
 
+  /** Assèche l'eau visée : premier point déjà touché, il reste à valider. */
+  dry(hit: Aimed): void { this.start('assecher'); this.zone = false; this.touch(hit); }
   start(tool: ToolId): void { this.tool = tool; this.points = []; this.hover = null; this.lift = 0; this.key = ''; }
   stop(): void { this.tool = null; this.points = []; this.hover = null; this.key = ''; }
   paste(clip: Clip): void { this.clip = clip; this.model = null; this.start('coller'); }
@@ -72,13 +75,18 @@ export class Builder {
   useModel(i: number): void { const m = MODELS[i]; this.model = { i, size: m.sizes?.[1] ?? 0, turns: 0, flip: false }; this.clip = m.make(this.model.size); this.start('coller'); }
 
   private get info(): ToolInfo { return TOOLS[this.tool!]; }
-  get need(): number { return (this.tool === 'remplacer' || this.tool === 'combler') && this.zone ? 2 : this.info.points; }
+  get need(): number { return (this.tool === 'remplacer' || this.tool === 'combler' || this.tool === 'assecher') && this.zone ? 2 : this.info.points; }
   get complete(): boolean { return !!this.tool && this.points.length >= this.need; }
   /** L'outil agit dès qu'on touche : il n'y a rien à valider. */
   get direct(): boolean { return this.tool === 'pipette' || this.tool === 'miroir'; }
   get help(): string {
     const t = this.tool!;
+    if (this.tooBig && t === 'assecher') return this.zone ? 'Trop d\'eau d\'un coup : rapproche les deux coins' : 'Cette eau est immense : touche « Une zone » pour en vider un morceau';
     if (this.tooBig) return 'Trop grand : rapproche les deux points';
+    if (t === 'assecher') {
+      if (this.complete) { const l = this.cells(); return !l.length ? 'Pas d\'eau ici : touche l\'eau elle-même' : l.some(c => c.id !== AIR) ? 'Une paroi de verre retiendra l\'eau autour. Touche Valider' : 'Toute cette eau s\'en va. Touche Valider'; }
+      if (this.zone) return ['Touche un coin de la zone', 'Touche le coin opposé'][this.points.length];
+    }
     if (t === 'combler') {
       const n = this.complete ? this.cells().length : 0;
       if (this.complete) return !n ? 'Rien à combler ici' : n >= MOST_FILL ? 'Trou immense : valide, puis recommence pour la suite' : 'Le terrain d\'origine revient. Touche Valider';
@@ -92,7 +100,7 @@ export class Builder {
   /** Dimensions de ce qui est montré. */
   get size(): string {
     const list = this.cells();
-    if (!list.length || this.tool === 'remplacer' || this.tool === 'aplanir' || this.tool === 'combler') return list.length ? `${list.length} blocs` : '';
+    if (!list.length || this.tool === 'remplacer' || this.tool === 'aplanir' || this.tool === 'combler' || this.tool === 'assecher') return list.length ? `${list.length} blocs` : '';
     const lo = { x: Infinity, y: Infinity, z: Infinity }, hi = { x: -Infinity, y: -Infinity, z: -Infinity };
     for (const c of list) for (const a of ['x', 'y', 'z'] as const) { lo[a] = Math.min(lo[a], c[a]); hi[a] = Math.max(hi[a], c[a]); }
     return `${hi.x - lo.x + 1} × ${hi.z - lo.z + 1}, haut de ${hi.y - lo.y + 1}`;
@@ -107,6 +115,7 @@ export class Builder {
     if (['sol', 'boite', 'rond', 'mur', 'tour'].includes(t)) out.push({ id: 'sol', text: 'Dans le sol', on: this.inGround });
     if (t === 'remplacer') out.push({ id: 'touche', text: 'Tout le mur', on: !this.zone }, { id: 'zone', text: 'Une zone', on: this.zone });
     if (t === 'combler') out.push({ id: 'touche', text: 'Tout le trou', on: !this.zone }, { id: 'zone', text: 'Une zone', on: this.zone });
+    if (t === 'assecher') out.push({ id: 'touche', text: 'Toute l\'eau', on: !this.zone }, { id: 'zone', text: 'Une zone', on: this.zone });
     if (t === 'coller') {
       out.push({ id: 'moins', text: '−', label: 'Descendre' }, { id: 'plus', text: '+', label: 'Monter' }, { id: 'tourne', text: 'Tourner' }, { id: 'retourne', text: 'Retourner' });
       if (this.model && MODELS[this.model.i].sizes) out.push({ id: 'court', text: 'Plus court' }, { id: 'long', text: 'Plus long' });
@@ -158,14 +167,14 @@ export class Builder {
   cells(): Cell[] {
     if (!this.tool || this.direct) return [];
     // Chercher tout un mur à chaque mouvement coûterait trop : on attend qu'il soit touché.
-    const p = this.points.length >= this.need || !this.hover || (this.tool === 'remplacer' && !this.zone) || this.tool === 'combler' ? this.points : [...this.points, this.hover], held = this.held();
+    const p = this.points.length >= this.need || !this.hover || (this.tool === 'remplacer' && !this.zone) || this.tool === 'combler' || this.tool === 'assecher' ? this.points : [...this.points, this.hover], held = this.held();
     const key = [this.tool, held, p.map(q => `${q.x},${q.y},${q.z}`).join(';'), this.lift, this.mirror?.axis, this.mirror?.at, this.model ? `${facing(this.yaw)},${this.model.turns},${this.model.flip}` : '', this.points.length].join('|');
     if (key === this.key) return this.cache;
     this.key = key; this.tooBig = false;
     const far = p.length > 1 && Math.max(Math.abs(p[0].x - p[1].x), Math.abs(p[0].z - p[1].z)) > LONG;
     let list = p.length < this.need || far ? [] : this.shape(p, fills(held) ? held : PLANKS, held);
-    if (this.mirror && this.tool !== 'copier' && this.tool !== 'combler') { const all = new Map(list.map(c => [`${c.x},${c.y},${c.z}`, c])); for (const c of list) { const r = reflect(c, this.mirror), k = `${r.x},${r.y},${r.z}`; if (!all.has(k)) all.set(k, r); } list = [...all.values()]; }
-    if (far || (list.length > MOST && this.tool !== 'combler')) { this.tooBig = true; list = []; }
+    if (this.mirror && this.tool !== 'copier' && this.tool !== 'combler' && this.tool !== 'assecher') { const all = new Map(list.map(c => [`${c.x},${c.y},${c.z}`, c])); for (const c of list) { const r = reflect(c, this.mirror), k = `${r.x},${r.y},${r.z}`; if (!all.has(k)) all.set(k, r); } list = [...all.values()]; }
+    if (far || (list.length > MOST && this.tool !== 'combler' && this.tool !== 'assecher')) { this.tooBig = true; list = []; }
     return (this.cache = list);
   }
   private shape([a, b = a]: Vec[], id: number, held: number): Cell[] {
@@ -183,6 +192,7 @@ export class Builder {
       case 'vider': return cuboid({ ...a, y: Math.min(a.y, b.y) }, b, this.tall, AIR).filter(c => w.get(c.x, c.y, c.z) !== AIR && w.get(c.x, c.y, c.z) !== BEDROCK);
       case 'copier': return cuboid({ ...a, y: Math.min(a.y, b.y) }, b, this.tall, AIR, 'murs');
       case 'combler': return hollow(w, a, this.points.length > 1 ? b : undefined);
+      case 'assecher': { const l = drain(w, a, this.points.length > 1 ? b : undefined); if (!l) this.tooBig = true; return l ?? []; }
       case 'aplanir': return level(w, a, b);
       case 'remplacer': {
         const from = this.points.length ? this.source : w.get(a.x, a.y, a.z), kind = itemOf(from);
@@ -222,14 +232,18 @@ export class Builder {
   }
   /** Lance la pose. À appeler dans `history.run`. Renvoie le nombre de cases. */
   commit(): number {
+    // L'eau a pu couler plus loin depuis l'aperçu.
+    if (this.tool === 'assecher') this.key = '';
     const list = this.cells(), h = this.world.history;
     if (!this.complete || !list.length) return 0;
     const notes: [number, number, number, string][] = [];
     if (this.tool === 'coller') { const { clip, at } = this.landing(this.points[0]); for (const [x, y, z, t] of clip?.notes ?? []) notes.push([at.x + x, at.y + y, at.z + z, t]); }
-    this.jobs.push({ list: ordered(list), i: 0, pass: 0, step: h.step, notes, count: 0 });
+    this.jobs.push({ list: ordered(list), i: 0, pass: 0, step: h.step, notes, count: 0, dry: this.tool === 'assecher' });
     this.points = []; this.key = '';
     return list.length;
   }
+  /** De l'eau est en train d'être retirée : elle ne doit pas revenir pendant ce temps. */
+  get drying(): boolean { return this.jobs.some(j => j.dry); }
   get busy(): boolean { return this.jobs.length > 0; }
   /** Pose pendant `budget` millisecondes. `done` : dernière case écrite. */
   update(budget: number, done: () => void): void {
