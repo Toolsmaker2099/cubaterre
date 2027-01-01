@@ -80,9 +80,11 @@ export const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, COBBLE = 4, SAND = 5, SNOW
   /** Meubles (home.ts). Chaise, canapé (4 par couleur de SOFAS) et étagère : + d, vers où ils sont tournés. Tableau : + 4 * image + d, côté du mur. */
   TABLE = 485, CHAIR = 486, SOFA = 490, SHELF = 510, PAINTING = 514,
   /** Jardin : six fleurs, terre labourée, quatre légumes de quatre étapes, trois pousses, feuillage à pommes. */
-  FLOWER = 538, SOIL = 544, CARROT = 545, SAPLING = 561, APPLES = 564;
+  FLOWER = 538, SOIL = 544, CARROT = 545, SAPLING = 561, APPLES = 564,
+  /** Habitants, dans l'ordre de ROLES : jamais dans la grille (voir villagers.ts). */
+  VILLAGER = 565;
 export const ANIMALS = [COW, COW + 1, COW + 2, COW + 3, COW + 4, COW + 5];
-  // Prochains identifiants libres : 199, 297 à 299, 350 à 359 pour les rails, puis dès 565 (200 à 209 réservés aux explosifs, 300 à 339 aux aiguillages). Les morceaux sont en 16 bits.
+  // Prochains identifiants libres : 199, 297 à 299, 350 à 359 pour les rails, puis dès 571 (200 à 209 réservés aux explosifs, 300 à 339 aux aiguillages). Les morceaux sont en 16 bits.
 
 /** Les douze teintes : nom, accord au masculin et au féminin, couleur. L'ordre est enregistré dans les sauvegardes. */
 export const HUES: { m: string; f: string; color: number }[] = [
@@ -265,6 +267,9 @@ CROPS.forEach(({ name }, i) => shaped(CARROT + 4 * i, 4, name, T.crop + 2 * i, [
 SAPLINGS.forEach((name, i) => shaped(SAPLING + i, 1, name, T.sapling + i, 0x3f8f4a, () => THIN));
 BLOCKS[APPLES] = def('Feuillage à pommes', T.apples, T.apples, T.apples, 0x3f8f4a, 'cutout');
 
+export const VILLAGERS = [0, 1, 2, 3, 4, 5].map(i => VILLAGER + i);
+['Habitant', 'Habitante', 'Fermier', 'Cheffe de gare', 'Enfant', 'Grand-mère'].forEach((name, i) => { BLOCKS[VILLAGER + i] = { ...def(name, 0, 0, 0, 0xf0bd94), solid: false, opaque: false }; });
+
 /** Matière à choisir avant sa variante. `short` : nom de chaque variante sous sa case. */
 export interface Family { name: string; ids: number[]; short: string[] }
 /** Onglet de la bibliothèque : des blocs simples, puis des familles s'il y en a. */
@@ -296,6 +301,7 @@ export const LIBRARY: Tab[] = [
     { name: 'Arbres', ids: [...SAPLINGS.map((_, i) => SAPLING + i), APPLES], short: [...SAPLINGS, 'Feuillage à pommes'] },
   ] },
   { name: 'Animaux', ids: [...ANIMALS] },
+  { name: 'Habitants', ids: [...VILLAGERS] },
   { name: 'Mécanismes', ids: [], families: [
     { name: 'Commandes', ids: [LEVER, BUTTON, PLATE, DETECTOR, CABLE], short: ['Levier', 'Bouton', 'Plaque au sol', 'Rail détecteur', 'Câble'] },
     { name: 'Logique', ids: [AND, OR, TIMER, CABLE], short: ['Bloc ET', 'Bloc OU', 'Minuterie', 'Câble'] },
@@ -317,7 +323,7 @@ export const itemOf = (id: number): number => BLOCKS[id]?.item ?? id;
 const table = (fn: (b: BlockDef, id: number) => boolean | undefined) => Uint8Array.from({ length: BLOCKS.length }, (_, i) => (BLOCKS[i] && fn(BLOCKS[i], i) ? 1 : 0));
 export const isAnimal = (id: number): boolean => id >= COW && id < COW + ANIMALS.length;
 /** Objets qui ne vont jamais dans la grille. */
-export const IS_ITEM = table((_, id) => id === TRAIN || id === WAGON || id === DRILL || id === CABLE || isAnimal(id));
+export const IS_ITEM = table((_, id) => id === TRAIN || id === WAGON || id === DRILL || id === CABLE || isAnimal(id) || (id >= VILLAGER && id < VILLAGER + VILLAGERS.length));
 export const IS_OPAQUE = table(b => b.opaque);
 export const IS_SOLID = table(b => b.solid);
 export const IS_WATER = table(b => b.pass === 'water');

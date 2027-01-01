@@ -129,7 +129,7 @@ export function facing(yaw: number): number {
 }
 export interface Target { x: number; y: number; z: number; id: number; nx: number; ny: number; nz: number; h: number }
 export interface Placed { x: number; y: number; z: number; id: number }
-const isDoor = (id: number) => id >= DOOR && id < TRAPDOOR;
+export const isDoor = (id: number) => id >= DOOR && id < TRAPDOOR;
 export const canOpen = (id: number) => id >= GATE && id < LADDER;
 export const isOpen = (id: number) => (id >= TRAPDOOR ? (id - TRAPDOOR) & 8 : isDoor(id) ? (id - DOOR) & 4 : (id - GATE) & 4) !== 0;
 

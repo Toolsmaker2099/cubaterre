@@ -60,7 +60,7 @@ export class Animals {
   constructor(private world: World, private master: (own: number) => Master | null) { world.onWrite((_x, y) => { if (y === BEYOND) this.wait = 0; }); }
 
   /** Nombre d'animaux posés dans ce monde. */
-  get kept(): number { let n = 0; for (const s of this.world.signs.values()) if (s[1] === BEYOND) n++; return n; }
+  get kept(): number { let n = 0; for (const s of this.world.signs.values()) if (readNote(s)) n++; return n; }
 
   // ---- Poser, retirer, appeler ----
   add(kind: Kind, p: Vec, own: number): string {

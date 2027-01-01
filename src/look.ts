@@ -19,7 +19,7 @@ export const SKINS: Swatch[] = [[0xffdfc4, 'très claire'], [0xf0bd94, 'claire']
 export const HAIR_COLORS: Swatch[] = [[0x23202e, 'noir'], [0x4a2b3d, 'prune'], [0x5f3a24, 'brun'], [0x96602f, 'châtain'], [0xe6b84f, 'blond'], [0xc9552a, 'roux'], [0xd9d9df, 'gris'], [0xf07fae, 'rose'], [0x3f8fd8, 'bleu'], [0x4faa5b, 'vert']];
 export const COLORS: Swatch[] = [[0xfffdf4, 'blanc'], [0xaebbc6, 'gris'], [0x2b303c, 'noir'], [0x5a3a2e, 'marron'], [0xb8323a, 'rouge'], [0xff7a3d, 'orange'], [0xf4b63f, 'jaune'], [0x5b9a52, 'vert'], [0x2f8f83, 'turquoise'], [0x3f8fd8, 'bleu'], [0x39466b, 'bleu nuit'], [0x8656b3, 'violet'], [0xf07fae, 'rose']];
 
-const EXPLORER: Look = { skin: 0xd99a6c, hair: 'courts', hairColor: 0x4a2b3d, outfit: 'explorateur', top: 0x2f8f83, pants: 0x39466b, shoes: 0x5a3a2e, accent: 0xff7a3d, hat: 'chapeau', hatColor: 0xf4b63f, eyes: 'aucun', back: 'sac' };
+export const EXPLORER: Look = { skin: 0xd99a6c, hair: 'courts', hairColor: 0x4a2b3d, outfit: 'explorateur', top: 0x2f8f83, pants: 0x39466b, shoes: 0x5a3a2e, accent: 0xff7a3d, hat: 'chapeau', hatColor: 0xf4b63f, eyes: 'aucun', back: 'sac' };
 export const PRESETS: { name: string; look: Look }[] = [
   { name: 'Explorateur', look: EXPLORER },
   { name: 'Conductrice de train', look: { skin: 0xb87a4e, hair: 'queue', hairColor: 0xc9552a, outfit: 'salopette', top: 0xb8323a, pants: 0x3f8fd8, shoes: 0x2b303c, accent: 0xf4b63f, hat: 'kepi', hatColor: 0x39466b, eyes: 'aucun', back: 'aucun' } },
