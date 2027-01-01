@@ -496,6 +496,7 @@ export class WorldView {
     this.sky.visible = this.bits.m.visible = !on;
     this.scene.background = on ? TIMES.jour.horizon : null;
   }
+  get mapSky(): THREE.Color { return TIMES.jour.horizon; }
   /** Morceaux déjà dessinés pour le jeu : la carte les reprend tels quels. */
   drawn(key: number): boolean { return this.views.has(key); }
   showOnly(keys: Set<number>): void { this.views.forEach((v, k) => v.meshes.forEach(m => { m.visible = keys.has(k); })); }

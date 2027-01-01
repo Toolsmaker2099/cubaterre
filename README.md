@@ -81,6 +81,9 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 - « Mes modèles » : clé `modeles` de la base locale, commune à tous les mondes. Pas encore dans la sauvegarde en ligne.
 
 ## Carte en relief
+
+Sous terre, la carte passe en mode « sous-sol » (`src/caves.ts`, bouton `#map-under`) : sol en transparence, tunnels creusés en clair, et la grotte du joueur (ou celles tout près, vues d'en haut). En mode surface, ce qui est enterré est repéré au sol juste au-dessus, avec une flèche vers le bas.
+
 - `src/map.ts` : même scène et même moteur que le jeu, avec une autre caméra (`WorldView.mapMode`, `renderMap`). Le monde est en pause pendant qu'elle est ouverte, et l'image n'est redessinée que si quelque chose change.
 - Un disque autour du point regardé, en carrés de plus en plus grands avec la distance. Près de la caméra : les morceaux du jeu, et ceux où le joueur a construit, faits par `meshChunk`. Plus loin : hauteur et couleur du dessus (`BLOCKS[id].color` ou moyenne de la texture), donc un nouveau bloc n'a rien à prévoir.
 - Toucher la carte pose une épingle ; `Player.teleport()` cherche ensuite une place libre dans la colonne choisie (toit visé, sol, ou au-dessus de l'eau).

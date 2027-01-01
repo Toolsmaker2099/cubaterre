@@ -172,6 +172,12 @@ button { cursor: pointer; border: 0; touch-action: manipulation; }
 #map button { position: absolute; padding: 0; background: var(--paper); color: var(--ink); display: grid; place-items: center; box-shadow: 0 3px 12px rgb(10 30 50 / .25); }
 #map #map-close { right: calc(12px + var(--r)); top: calc(12px + var(--t)); width: 50px; height: 50px; border-radius: 16px; }
 #map #map-north { left: calc(12px + var(--l)); top: calc(12px + var(--t)); width: 50px; height: 50px; border-radius: 50%; }
+#map #map-under { left: 50%; translate: -50%; top: calc(14px + var(--t)); height: 46px; padding: 0 18px; border-radius: 15px; font-weight: 800; white-space: nowrap; z-index: 90; }
+#map.under #map-under { background: var(--sun); color: #2b1206; }
+/* Lieu souterrain : une flèche vers le bas. Dans le sous-sol, ce sont les lieux de la surface qui s'effacent. */
+#map-places .deep::after { content: '↓'; font-size: 17px; line-height: 1; }
+#map-places .small.deep::after { content: none; }
+.under #map-places div:not(.deep, .mate) { opacity: .55; }
 #map-needle { display: grid; justify-items: center; font-size: 15px; line-height: 1; }
 #map-needle b { font-weight: 900; }
 #map-needle i { order: -1; border: 6px solid transparent; border-top: 0; border-bottom: 10px solid var(--sun); margin-bottom: 2px; }
@@ -180,7 +186,7 @@ button { cursor: pointer; border: 0; touch-action: manipulation; }
 #map #map-zoom button { position: static; width: 50px; height: 50px; border-radius: 16px; }
 #map #map-find { left: 50%; translate: -50%; bottom: calc(20px + var(--b)); height: 50px; padding: 0 22px; border-radius: 16px; font-weight: 800; white-space: nowrap; }
 #map #map-go { left: 50%; translate: -50%; bottom: calc(80px + var(--b)); height: 56px; padding: 0 26px; border-radius: 18px; background: var(--sun); color: #2b1206; font-size: 18px; font-weight: 800; white-space: nowrap; z-index: 90; max-width: calc(100vw - 150px); overflow: hidden; text-overflow: ellipsis; display: block; }
-#map-tip { position: absolute; left: 50%; translate: -50%; bottom: calc(82px + var(--b)); margin: 0; padding: 5px 14px; border-radius: 10px; background: rgb(16 40 60 / .76); white-space: nowrap; pointer-events: none; }
+#map-tip { position: absolute; left: 50%; translate: -50%; bottom: calc(82px + var(--b)); margin: 0; padding: 5px 14px; border-radius: 10px; background: rgb(16 40 60 / .76); max-width: calc(100vw - 150px); width: max-content; text-align: center; pointer-events: none; }
 #map-places { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 #map-places div { position: absolute; left: 0; top: 0; height: 34px; padding: 0 12px 0 8px; display: flex; align-items: center; gap: 5px; border-radius: 17px; background: #2453d6; color: #fff; font-weight: 800; white-space: nowrap; box-shadow: 0 0 0 2px var(--paper), 0 3px 8px rgb(10 30 50 / .4); }
 #map-places div::before { content: '★'; color: #ffd64a; font-size: 19px; line-height: 1; }
