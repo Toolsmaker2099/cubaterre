@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { AIR, BLOCKS, DIRT, GRASS, IS_RAIL, IS_SHAPED, IS_WATER, LAYERS, LEAVES, LOG, PLACE, SAND, SNOW, STONE, WATER } from './blocks';
+import { AIR, BLOCKS, DIRT, GLOWS, GRASS, IS_RAIL, IS_SHAPED, IS_WATER, LAYERS, LEAVES, LOG, PLACE, SAND, SNOW, STONE, WATER } from './blocks';
+import { Caves, type Hollow } from './caves';
 import { meshChunk } from './mesher';
 import { hash2 } from './noise';
 import { placeName } from './objects';
@@ -39,8 +40,12 @@ void main() { vec4 w = modelMatrix * vec4(position, 1.); vC = aColor.rgb; vP = w
 const FRAG = /* glsl */ `
 precision highp float;
 in vec3 vC; in vec2 vP; out vec4 outColor;
-uniform vec2 uMid; uniform float uReach; uniform vec3 uMist;
-void main() { outColor = vec4(mix(vC, uMist, smoothstep(uReach * .72, uReach * .97, distance(vP, uMid))), 1.); }`;
+uniform vec2 uMid; uniform float uReach; uniform vec3 uMist; uniform float uAlpha;
+void main() { outColor = vec4(mix(vC, uMist, smoothstep(uReach * .72, uReach * .97, distance(vP, uMid))), uAlpha); }`;
+/** Fond de la carte du sous-sol. */
+const DARK = new THREE.Color().setRGB(0.075, 0.13, 0.19);
+/** Teinte des tunnels creusés, et des grottes d'origine. */
+const DUG: RGB = [255, 206, 128], WILD: RGB = [126, 168, 206];
 
 /** Vu du ciel, un morceau modifié par le joueur. */
 interface Summary { /** Hauteur du dessus. */ y: Uint8Array; id: Uint16Array; /** Le dessus a été posé par le joueur. */ placed: Uint8Array; /** Un tronc d'origine est toujours là. */ trunk: Uint8Array }
@@ -84,6 +89,11 @@ export class WorldMap {
   open = false;
   private camera = new THREE.PerspectiveCamera(45, 1, 1, 4000);
   private mat: THREE.ShaderMaterial;
+  /** Le sol vu en transparence, et les souterrains, dans la carte du sous-sol. */
+  private veil: THREE.ShaderMaterial; private rock: THREE.ShaderMaterial;
+  private sub = false; private caves!: Caves; private search: Generator<void> | null = null; private halls: THREE.Mesh[] = []; private empty = false;
+  /** Hauteur du sol au-dessus du joueur s'il est sous terre. */
+  private roof: number | null = null;
   private group = new THREE.Group();
   private marker = new THREE.Group();
   private arrow = new THREE.Group();
@@ -102,7 +112,7 @@ export class WorldMap {
   private turn = 0;
   private height = 1;
   /** Lieux remarquables ; `box` : étiquette à l'écran (gauche, haut, droite, bas), si elle s'y trouve. */
-  private places: { x: number; y: number; z: number; name: string; tag: HTMLElement; wide: number; box: [number, number, number, number] | null }[] = [];
+  private places: { x: number; y: number; z: number; name: string; tag: HTMLElement; wide: number; /** Sol au-dessus d'un lieu souterrain. */ roof: number | null; box: [number, number, number, number] | null }[] = [];
   /** Les autres joueurs, dans une partie à plusieurs. */
   mates: () => { id: number; name: string; x: number; y: number; z: number }[] = () => [];
   private friends = new Map<number, HTMLElement>();
@@ -115,8 +125,10 @@ export class WorldMap {
       glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: FRAG, side: THREE.FrontSide,
       // Les vrais morceaux passent devant là où les deux se touchent.
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2,
-      uniforms: { uMid: { value: new THREE.Vector2() }, uReach: { value: 1 }, uMist: { value: new THREE.Color() } },
+      uniforms: { uMid: { value: new THREE.Vector2() }, uReach: { value: 1 }, uMist: { value: new THREE.Color() }, uAlpha: { value: 1 } },
     });
+    this.veil = this.mat.clone(); this.veil.transparent = true; this.veil.uniforms = { ...this.mat.uniforms, uAlpha: { value: 0.26 } };
+    this.rock = this.mat.clone(); this.rock.uniforms = { ...this.mat.uniforms, uAlpha: { value: 1 } }; this.rock.polygonOffset = false;
     const flat = (color: number) => new THREE.MeshBasicMaterial({ color: new THREE.Color().setHex(color, THREE.LinearSRGBColorSpace), transparent: true, depthTest: false, side: THREE.DoubleSide });
     const chevron = (k: number, color: number, order: number, y: number) => {
       const s = new THREE.Shape([[0, 1], [0.78, -0.8], [0, -0.38], [-0.78, -0.8]].map(([x, z]) => new THREE.Vector2(x * k, z * k - (k - 1) * 0.12)));
@@ -138,6 +150,7 @@ export class WorldMap {
     $('map-find').addEventListener('click', () => this.find());
     $('map-go').addEventListener('click', () => { const s = this.spot; if (!s) return; this.close(); this.go(s.x, s.y, s.z); });
     $('map-north').addEventListener('click', () => { this.turn = Math.atan2(Math.sin(-this.yaw), Math.cos(-this.yaw)); });
+    $('map-under').addEventListener('click', () => { this.dive(!this.sub); this.choose(null); });
     $('map-in').addEventListener('click', () => this.zoom(1.6));
     $('map-out').addEventListener('click', () => this.zoom(1 / 1.6));
     addEventListener('resize', () => { this.dirty = true; });
@@ -148,13 +161,15 @@ export class WorldMap {
     this.open = true; this.group.visible = true; this.pane.hidden = false;
     document.body.classList.add('mapping');
     this.world = new World(world.seed, world.edits, world.terrain.kind);
+    this.caves = new Caves(new World(world.seed, world.edits, world.terrain.kind)); this.search = null; this.roof = this.cover(this.player);
     this.edited.clear(); this.places = [];
     for (const [key, blocks] of world.edits) {
       const x = (Math.floor(key / 65536) - 32768) * CS, z = ((key % 65536) - 32768) * CS;
       blocks.forEach((id, i) => {
         if (id !== PLACE) return;
         const px = x + (i % CS), py = Math.floor(i / (CS * CS)), pz = z + (Math.floor(i / CS) % CS), name = placeName(world.signs.get(`${px},${py},${pz}`)?.[3]), tag = document.createElement('div');
-        tag.textContent = name; this.places.push({ x: px + 0.5, y: py + 1, z: pz + 0.5, name, tag, wide: 0, box: null });
+        const roof = this.cover({ x: px, y: py, z: pz });
+        tag.textContent = name; tag.classList.toggle('deep', roof !== null); this.places.push({ x: px + 0.5, y: py + 1, z: pz + 0.5, name, tag, wide: 0, roof, box: null });
       });
       for (let s = CS; s <= ROOT; s *= 2) {
         let set = this.edited.get(s);
@@ -164,8 +179,8 @@ export class WorldMap {
     }
     $('map-places').replaceChildren(...this.places.map(p => p.tag)); this.friends.clear();
     for (const p of this.places) p.wide = p.tag.offsetWidth;
-    this.view.mapMode(true); this.choose(null);
-    this.find(); this.at = { x: this.player.x, y: this.player.y, z: this.player.z };
+    this.view.mapMode(true); this.dive(this.roof !== null); this.choose(null);
+    this.find(); this.at = { x: this.player.x, y: this.sub ? this.player.y : this.roof ?? this.player.y, z: this.player.z };
     // Le haut de l'écran est la direction du regard ; la vue s'éloigne depuis le personnage.
     this.yaw = this.player.yaw; this.turn = 0;
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) this.dist = Math.min(this.goal, 45);
@@ -176,9 +191,57 @@ export class WorldMap {
     this.open = false; this.group.visible = false; this.pane.hidden = true; this.keys.clear();
     document.body.classList.remove('mapping');
     for (const k of [...this.tiles.keys()]) this.drop(k);
+    this.clearHalls(); this.search = null;
     this.summaries.clear(); this.world.chunks.clear();
     this.view.mapMode(false);
     this.toggled(false);
+  }
+  /** Hauteur du sol au-dessus de cet endroit s'il est bien sous terre, sinon null. */
+  private cover(p: { x: number; y: number; z: number }): number | null {
+    const x = Math.floor(p.x), y = Math.floor(p.y + 0.1), z = Math.floor(p.z), h = Math.max(SEA, this.world.terrain.height(x, z)) + 1;
+    return h - y > 3 && this.caves.under(x, y, z) ? h : null;
+  }
+  /** Passe de la surface au sous-sol, ou l'inverse. */
+  private dive(sub: boolean): void {
+    this.sub = sub; this.dirty = true;
+    for (const k of [...this.tiles.keys()]) this.drop(k);
+    this.view.scene.background = sub ? DARK : this.view.mapSky;
+    if (sub) this.goal = Math.min(this.goal, 90);
+    if (sub && !this.search && !this.halls.length) { this.empty = false; this.search = this.dig(); }
+    for (const m of this.halls) m.visible = sub;
+    this.pane.classList.toggle('under', sub);
+    $('map-under').textContent = sub ? 'Voir la surface' : 'Voir sous terre';
+    this.hint();
+  }
+  private hint(): void { $('map-tip').textContent = this.sub ? (this.search ? 'Recherche des souterrains' : this.empty ? 'Aucun souterrain par ici' : 'Touche un souterrain pour t\'y téléporter') : 'Touche un endroit pour t\'y téléporter'; }
+  private clearHalls(): void { for (const m of this.halls) { this.group.remove(m); m.geometry.dispose(); } this.halls = []; }
+  /** Cherche les souterrains, puis les dessine, morceau par morceau. */
+  private *dig(): Generator<void> {
+    yield* this.caves.search(this.player);
+    const at = new Set<string>();
+    for (const l of this.caves.found.values()) for (const c of l) at.add(`${c.x},${c.y},${c.z}`);
+    for (const [key, list] of this.caves.found) {
+      const x = (Math.floor(key / 65536) - 32768) * CS, z = ((key % 65536) - 32768) * CS, m = new THREE.Mesh(this.hall(list, x, z, at), this.rock);
+      m.position.set(x, 0, z); m.visible = this.sub; this.group.add(m); this.halls.push(m);
+      yield;
+    }
+    this.empty = !this.halls.length;
+  }
+  /** Sol et parois des souterrains, vus de l'intérieur : sans plafond, on voit dedans d'en haut. */
+  private hall(list: Hollow[], x0: number, z0: number, at: Set<string>): THREE.BufferGeometry {
+    const q = new Quads(), caves = this.caves;
+    for (const { x, y, z, id, dug } of list) {
+      const a = x - x0, b = z - z0, paint = (c: RGB): RGB => mix(c, dug ? DUG : WILD, dug ? 0.5 : 0.42), grain = 1 + (hash2(y, x, z) - 0.5) * 0.1, low = caves.at(x, y - 1, z);
+      if (!caves.open(low) && !at.has(`${x},${y - 1},${z}`)) q.top(a, b, a + 1, b + 1, y, paint(topColor(low)), grain * (dug ? 1.12 : 0.76));
+      SIDES.forEach(([dx, dz], s) => {
+        const n = caves.at(x + dx, y, z + dz);
+        if (!caves.open(n)) q.wall(s ^ 1, a + dx, b + dz, a + dx + 1, b + dz + 1, y, y + 1, paint(sideColor(n)), grain * (dug ? 0.84 : 0.62));
+      });
+      if (IS_RAIL[id]) q.top(a + 0.12, b + 0.12, a + 0.88, b + 0.88, y + 0.1, [226, 92, 48]);
+      else if (GLOWS[id]) q.box(a + 0.5, b + 0.5, 0.22, y, y + 0.7, [255, 240, 150]);
+      else if (id !== AIR) q.box(a + 0.5, b + 0.5, 0.4, y, y + 0.8, topColor(id));
+    }
+    return q.geometry();
   }
   /** Revient sur le joueur. */
   private find(): void { this.seek = true; this.dirty = true; }
@@ -202,12 +265,12 @@ export class WorldMap {
     ray.setFromCamera(new THREE.Vector2(((px - r.left) / r.width) * 2 - 1, 1 - ((py - r.top) / r.height) * 2), this.camera);
     const mine = new Map<THREE.Object3D, Tile>();
     for (const t of this.tiles.values()) for (const m of t.meshes) if (m.visible) mine.set(m, t);
-    const hit = ray.intersectObjects([...mine.keys(), ...this.view.shownMeshes()], false)[0];
+    const hit = ray.intersectObjects(this.sub ? this.halls : [...mine.keys(), ...this.view.shownMeshes()], false)[0];
     if (!hit || Math.hypot(hit.point.x - this.at.x, hit.point.z - this.at.z) > this.reach * 0.95) { this.choose(null); return; }
     // Une façade : on se pose devant, pas dedans.
     const p = hit.point.addScaledVector(hit.face!.normal, 0.02), x = Math.floor(p.x), z = Math.floor(p.z), tile = mine.get(hit.object);
     // Ce qui est dessiné au loin est approché : on repart du vrai sol, ou du toit là où le joueur a construit.
-    const y = !tile || tile.want.real ? p.y : this.world.edits.has(chunkKey(x >> 4, z >> 4)) ? H : Math.max(SEA, this.world.terrain.height(x, z)) + 1;
+    const y = this.sub ? Math.floor(p.y) : !tile || tile.want.real ? p.y : this.world.edits.has(chunkKey(x >> 4, z >> 4)) ? H : Math.max(SEA, this.world.terrain.height(x, z)) + 1;
     this.choose({ x: p.x, y: Math.min(y, H), z: p.z });
     this.pin.position.y = p.y;
   }
@@ -274,7 +337,8 @@ export class WorldMap {
     if (this.turn) { const t = Math.abs(this.turn) < 0.002 ? this.turn : this.turn * ease; this.yaw += t; this.turn -= t; this.dirty = true; }
     if (this.seek) { this.at.x = glide(this.at.x, this.player.x, 0.02); this.at.z = glide(this.at.z, this.player.z, 0.02); }
     const home = Math.hypot(this.at.x - this.player.x, this.at.z - this.player.z) < 4;
-    this.at.y = glide(this.at.y, home ? this.player.y + 1 : Math.max(SEA, this.world.terrain.height(Math.floor(this.at.x), Math.floor(this.at.z))) + 1, 0.02);
+    this.at.y = glide(this.at.y, this.sub ? this.player.y + 1 : home ? (this.roof ?? this.player.y) + 1 : Math.max(SEA, this.world.terrain.height(Math.floor(this.at.x), Math.floor(this.at.z))) + 1, 0.02);
+    if (this.sub && this.search) { const end = performance.now() + 7; this.dirty = true; do if (this.search.next().done) { this.search = null; this.hint(); } while (this.search && performance.now() < end); }
     if (!this.dirty) { this.tagMates(); return; }
     this.dirty = false;
     this.place();
@@ -290,13 +354,13 @@ export class WorldMap {
     let p = this.pitch;
     for (; ; p += 0.05) {
       c.position.set(this.at.x + Math.sin(this.yaw) * Math.cos(p) * this.dist, this.at.y + Math.sin(p) * this.dist, this.at.z + Math.cos(this.yaw) * Math.cos(p) * this.dist);
-      if (p > 1.5 || c.position.y > Math.max(SEA, this.world.terrain.height(Math.floor(c.position.x), Math.floor(c.position.z))) + 4) break;
+      if (this.sub || p > 1.5 || c.position.y > Math.max(SEA, this.world.terrain.height(Math.floor(c.position.x), Math.floor(c.position.z))) + 4) break;
     }
     c.rotation.set(-p, this.yaw, 0); c.updateMatrixWorld();
     const u = this.mat.uniforms;
     u.uMid.value.set(this.at.x, this.at.z); u.uReach.value = this.reach; u.uMist.value.copy(this.view.scene.background as THREE.Color);
     // Repère du joueur : toujours de la même taille à l'écran, et visible à travers le relief.
-    const { x, y, z, yaw } = this.player, size = c.position.distanceTo(new THREE.Vector3(x, y, z)) * (w < 1 ? 0.042 : 0.034), up = 2.2 + size * 1.3;
+    const { x, z, yaw } = this.player, y = this.sub ? this.player.y : this.roof ?? this.player.y, size = c.position.distanceTo(new THREE.Vector3(x, y, z)) * (w < 1 ? 0.042 : 0.034), up = 2.2 + size * 1.3;
     this.marker.position.set(x, y, z); this.stem.scale.set(size * 0.13, up, size * 0.13);
     this.arrow.position.y = up; this.arrow.rotation.y = yaw; this.arrow.scale.setScalar(size);
     const far = c.position.distanceTo(this.pin.position) * (w < 1 ? 0.034 : 0.027);
@@ -307,13 +371,13 @@ export class WorldMap {
 
   /** Étiquette du repère ; hors de l'écran, elle reste au bord, du bon côté. */
   private tag(): void {
-    const v = new THREE.Vector3(this.player.x, this.player.y + this.arrow.position.y, this.player.z).applyMatrix4(this.camera.matrixWorldInverse), behind = v.z > 0;
+    const v = new THREE.Vector3(this.player.x, this.marker.position.y + this.arrow.position.y, this.player.z).applyMatrix4(this.camera.matrixWorldInverse), behind = v.z > 0;
     v.applyMatrix4(this.camera.projectionMatrix);
     let x = v.x, y = v.y;
     if (behind) { const m = Math.max(Math.abs(x), Math.abs(y), 0.01); x = (-x / m) * 2; y = (-y / m) * 2; }
     const px = (x + 1) / 2 * innerWidth, py = (1 - y) / 2 * this.height - 30, qy = clamp(py, 70, this.height - 90), away = px < 10 || px > innerWidth - 10 || py < 30 || py > this.height - 50;
     const { x: wx, y: wy, z: wz } = this.player, deep = Math.round(this.world.terrain.height(Math.floor(wx), Math.floor(wz)) + 1 - wy);
-    const text = away ? `Toi, à ${Math.round(Math.hypot(wx - this.at.x, wz - this.at.z))} blocs` : deep > 3 ? `Toi, ${deep} blocs sous terre` : 'Toi';
+    const text = away ? `Toi, à ${Math.round(Math.hypot(wx - this.at.x, wz - this.at.z))} blocs` : this.roof !== null ? `Toi, ${deep} blocs sous terre` : 'Toi';
     if (this.label.textContent !== text) this.label.textContent = text;
     const half = this.label.offsetWidth / 2 + 10, qx = clamp(px, half, innerWidth - half);
     this.label.style.transform = `translate(${qx}px, ${qy}px) translate(-50%, -100%)`;
@@ -327,7 +391,7 @@ export class WorldMap {
       let tag = this.friends.get(m.id);
       if (!tag) { tag = document.createElement('div'); tag.className = 'mate'; this.friends.set(m.id, tag); $('map-places').append(tag); }
       if (tag.textContent !== m.name) tag.textContent = m.name;
-      v.set(m.x, m.y + 2, m.z).project(this.camera);
+      v.set(m.x, (this.sub ? m.y : this.cover(m) ?? m.y) + 2, m.z).project(this.camera);
       tag.hidden = v.z > 1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05;
       tag.style.transform = `translate(${((v.x + 1) / 2) * innerWidth}px, ${((1 - v.y) / 2) * this.height}px) translate(-50%, -100%)`;
     }
@@ -343,7 +407,7 @@ export class WorldMap {
     const top = ((1 - v.y) / 2) * this.height, me = [mx - 44, top - 58, mx + 44, Math.max(my, top + 26)];
     this.places.sort((a, b) => far(a) - far(b));
     this.places.forEach((p, i) => {
-      v.set(p.x, p.y, p.z).project(this.camera);
+      v.set(p.x, this.sub ? p.y : p.roof ?? p.y, p.z).project(this.camera);
       const x = ((v.x + 1) / 2) * innerWidth;
       let y = ((1 - v.y) / 2) * this.height;
       p.box = null;
@@ -395,14 +459,14 @@ export class WorldMap {
     if (Math.hypot(gap(this.at.x, x), gap(this.at.z, z)) > this.reach) return [];
     const c = this.camera.position, d = Math.hypot(gap(c.x, x), gap(c.z, z), c.y - this.at.y);
     const chunk = s === CS ? chunkKey(x / CS, z / CS) : 0, made = this.edited.get(s)?.has(`${x / s},${z / s}`) ?? false;
-    if (chunk && this.view.drawn(chunk)) return ['jeu' + chunk];
+    if (!this.sub && chunk && this.view.drawn(chunk)) return ['jeu' + chunk];
     const key = `${s},${x},${z}`, t = this.tiles.get(key);
     if (t) t.used = this.tick;
-    if (s > CS && (d < SPLIT * s || (d < TRUE_REACH && (made || this.playing(s, x, z))))) {
+    if (s > CS && (d < SPLIT * s || (d < TRUE_REACH && (made || (!this.sub && this.playing(s, x, z)))))) {
       const h = s / 2, parts = [this.visit(h, x, z, wants), this.visit(h, x + h, z, wants), this.visit(h, x, z + h, wants), this.visit(h, x + h, z + h, wants)];
       if (parts.every(p => p)) return parts.flat() as string[];
     }
-    if (!t) { wants.push({ s, x, z, d, real: s === CS && made }); return null; }
+    if (!t) { wants.push({ s, x, z, d, real: !this.sub && s === CS && made }); return null; }
     return [key];
   }
   /** Le jeu a-t-il déjà dessiné un morceau de ce carré ? */
@@ -417,7 +481,7 @@ export class WorldMap {
 
   // ---- Dessin d'un carré ----
   private build(want: Want): void {
-    const { s, x, z, real } = want, missing: number[] = [], meshes = real ? this.real(x / CS, z / CS) : [new THREE.Mesh(this.draw(s, x, z, missing), this.mat)];
+    const { s, x, z, real } = want, missing: number[] = [], meshes = real ? this.real(x / CS, z / CS) : [new THREE.Mesh(this.draw(s, x, z, missing), this.sub ? this.veil : this.mat)];
     for (const m of meshes) { m.position.set(x, 0, z); m.updateMatrixWorld(); m.matrixAutoUpdate = false; m.visible = false; this.group.add(m); }
     this.tiles.set(`${s},${x},${z}`, { meshes, want, missing, used: this.tick });
   }
@@ -502,7 +566,8 @@ export class WorldMap {
         q.top(x0, z0 - step * 0.02, end * step, z1 + step * 0.02, c.y, c.top);
       } else q.top(x0, z0, x1, z1, c.y, c.top, grain * (1 - near * 0.045));
     }
-    if (step <= 4) this.trees(q, s, x, z, step);
+    // Sous terre, les arbres cacheraient les galeries.
+    if (step <= 4 && !this.sub) this.trees(q, s, x, z, step);
     out.push(...missing);
     return q.geometry();
   }
