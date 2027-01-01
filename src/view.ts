@@ -18,6 +18,8 @@ import { MateView } from './mateview';
 import { SignView } from './signview';
 import { rain, thunder } from './sound';
 import { Weather } from './weather';
+import { FolkView, folkModel } from './folkview';
+import { isVillager } from './villagers';
 import type { Charge } from './tnt';
 import { chunkKey, mod, toChunk, type World } from './world';
 
@@ -161,6 +163,7 @@ export class WorldView {
   readonly cables: CableView;
   readonly ghost: Ghost;
   readonly animals: AnimalView;
+  readonly folks: FolkView;
   readonly weather: Weather;
   /** Lumière du ciel en ce moment : l'heure, moins les nuages. */
   private sun = new THREE.Color();
@@ -188,6 +191,7 @@ export class WorldView {
     this.signs = new SignView(this.scene, (x, y, z) => this.lightAt(x, y, z));
     this.mates = new MateView(this.scene, { light: (x, y, z) => this.lightAt(x, y, z), hand: id => this.hand(id), shows: (cx, cz) => this.shows(cx, cz) });
     this.animals = new AnimalView(this.scene, { uFog: this.shared.uFog, uFogRange: this.shared.uFogRange }, (x, y, z) => this.lightAt(x, y, z), (x, y, z) => this.heart(x, y, z));
+    this.folks = new FolkView(this.scene, { uFog: this.shared.uFog, uFogRange: this.shared.uFogRange }, (x, y, z) => this.lightAt(x, y, z));
     const touch = matchMedia('(pointer: coarse)').matches;
     this.weather = new Weather(this.scene, { thunder, rain }, touch ? 480 : 850, matchMedia('(prefers-reduced-motion: reduce)').matches);
     this.scene.add(this.avatar.root, this.avatar.shadow);
@@ -215,7 +219,7 @@ export class WorldView {
 
   setWorld(w: World): void {
     for (const k of [...this.views.keys()]) this.drop(k);
-    this.urgent.clear(); this.trains.clear(); this.signs.clear(); this.animals.clear();
+    this.urgent.clear(); this.trains.clear(); this.signs.clear(); this.animals.clear(); this.folks.clear();
     this.world = w; this.idle = false;
     w.onEdit((e, before) => {
       if (isSign(e.id) || isSign(before)) this.signs.refresh();
@@ -404,8 +408,8 @@ export class WorldView {
   private hand(id: number): [THREE.BufferGeometry, THREE.Material | null] {
     if (!BLOCKS[id]) id = AIR;
     let g = this.handGeo.get(id);
-    if (!g) this.handGeo.set(id, (g = isCar(id) ? carModel(id) : isAnimal(id) ? animalModel(id) : id === AIR ? new THREE.BufferGeometry() : id === DRILL ? drillModel() : id === CABLE ? cableModel() : IS_RAIL[id] ? blockGeometry(id, 0.3).scale(1, 0.12, 1) : blockGeometry(id, 0.24)));
-    return [g, isCar(id) || isAnimal(id) || id === DRILL || id === CABLE ? null : BLOCKS[id].pass === 'glass' ? this.mats.glass : this.mats.cutout];
+    if (!g) this.handGeo.set(id, (g = isCar(id) ? carModel(id) : isAnimal(id) ? animalModel(id) : isVillager(id) ? folkModel(id) : id === AIR ? new THREE.BufferGeometry() : id === DRILL ? drillModel() : id === CABLE ? cableModel() : IS_RAIL[id] ? blockGeometry(id, 0.3).scale(1, 0.12, 1) : blockGeometry(id, 0.24)));
+    return [g, isCar(id) || isAnimal(id) || isVillager(id) || id === DRILL || id === CABLE ? null : BLOCKS[id].pass === 'glass' ? this.mats.glass : this.mats.cutout];
   }
   /**
    * Place la caméra : dans les yeux du personnage, derrière lui ou devant lui.
@@ -487,7 +491,7 @@ export class WorldView {
   private before: TimeOfDay = 'jour';
   /** La carte est toujours en plein jour, pour rester lisible. */
   mapMode(on: boolean): void {
-    if (on) { this.before = this.time; this.setTime('jour'); this.outline.visible = this.range.visible = false; this.avatar.root.visible = true; this.avatar.shadow.visible = false; this.mates.hide(); this.ghost.hide(); this.animals.hide(); this.weather.hide(); this.tint(true); }
+    if (on) { this.before = this.time; this.setTime('jour'); this.outline.visible = this.range.visible = false; this.avatar.root.visible = true; this.avatar.shadow.visible = false; this.mates.hide(); this.ghost.hide(); this.animals.hide(); this.folks.hide(); this.weather.hide(); this.tint(true); }
     else { this.setTime(this.before); this.views.forEach(v => v.meshes.forEach(m => { m.visible = true; })); }
     this.sky.visible = this.bits.m.visible = !on;
     this.scene.background = on ? TIMES.jour.horizon : null;

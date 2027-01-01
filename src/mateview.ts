@@ -39,7 +39,7 @@ export class MateView {
       s.avatar.root.visible = near;
       if (near) s.avatar.update(dt, p, this.on.light(p.x, p.y + 1, p.z), w.floorUnder(p.x, p.z, p.x, p.z, p.y + 0.01, 7)); else s.avatar.shadow.visible = false;
       const text = m.sayEnd > now ? `${m.person.name}\n${m.say}` : m.person.name + (m.paused ? ' (en pause)' : '');
-      if (text !== s.text) this.write(s, text);
+      if (text !== s.text) { paintTag(s.tag, text); s.text = text; }
       const d = eye.distanceTo(s.avatar.root.position), k = 0.007 * Math.max(1, d / 9), size = s.tag.material.map!.image as HTMLCanvasElement;
       s.tag.visible = d > 0.8; s.tag.scale.set(size.width * k, size.height * k, 1); s.tag.position.set(p.x, p.y + 2.05, p.z);
     }
@@ -48,20 +48,21 @@ export class MateView {
     const { avatar, tag } = this.shown.get(id)!;
     this.scene.remove(avatar.root, avatar.shadow, tag); avatar.dispose(); tag.material.map?.dispose(); tag.material.dispose(); this.shown.delete(id);
   }
-  /** Pseudo sur une étiquette sombre ; le message, plus gros, dans une bulle claire au-dessus. */
-  private write(s: Shown, text: string): void {
-    const [name, say] = text.split('\n'), c = document.createElement('canvas'), g = c.getContext('2d')!, font = (n: number) => `800 ${n}px 'Nunito Variable', system-ui, sans-serif`;
-    g.font = font(38); const a = g.measureText(name).width + 36;
-    g.font = font(52); const b = say ? g.measureText(say).width + 52 : 0, top = say ? 92 : 0;
-    c.width = Math.ceil(Math.max(a, b)); c.height = top + 56;
-    const label = (y: number, w: number, h: number, bg: string, ink: string, size: number, t: string) => {
-      g.fillStyle = bg; g.beginPath(); g.roundRect((c.width - w) / 2, y, w, h, h * 0.36); g.fill();
-      g.font = font(size); g.fillStyle = ink; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(t, c.width / 2, y + h / 2 + size * 0.05);
-    };
-    if (say) label(0, b, 80, '#fffdf4', '#17324a', 52, say);
-    label(top, a, 56, 'rgb(16 40 60 / .78)', '#fffdf4', 38, name);
-    s.tag.material.map?.dispose();
-    const map = new THREE.CanvasTexture(c); map.anisotropy = 4;
-    s.tag.material.map = map; s.tag.material.needsUpdate = true; s.text = text;
-  }
+}
+
+/** Pseudo sur une étiquette sombre ; le message, plus gros, dans une bulle claire au-dessus. */
+export function paintTag(tag: THREE.Sprite, text: string): void {
+  const [name, say] = text.split('\n'), c = document.createElement('canvas'), g = c.getContext('2d')!, font = (n: number) => `800 ${n}px 'Nunito Variable', system-ui, sans-serif`;
+  g.font = font(38); const a = g.measureText(name).width + 36;
+  g.font = font(52); const b = say ? g.measureText(say).width + 52 : 0, top = say ? 92 : 0;
+  c.width = Math.ceil(Math.max(a, b)); c.height = top + 56;
+  const label = (y: number, w: number, h: number, bg: string, ink: string, size: number, t: string) => {
+    g.fillStyle = bg; g.beginPath(); g.roundRect((c.width - w) / 2, y, w, h, h * 0.36); g.fill();
+    g.font = font(size); g.fillStyle = ink; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(t, c.width / 2, y + h / 2 + size * 0.05);
+  };
+  if (say) label(0, b, 80, '#fffdf4', '#17324a', 52, say);
+  label(top, a, 56, 'rgb(16 40 60 / .78)', '#fffdf4', 38, name);
+  tag.material.map?.dispose();
+  const map = new THREE.CanvasTexture(c); map.anisotropy = 4;
+  tag.material.map = map; tag.material.needsUpdate = true;
 }
