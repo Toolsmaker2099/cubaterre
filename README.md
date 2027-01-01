@@ -87,6 +87,14 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 - La carte travaille sur sa propre copie de `World`, qui partage `edits` sans jamais les modifier.
 - Les arbres lointains viennent des règles de `Terrain` (`sprouts`, `trunk`, `wooded`), les mêmes que `generate()`.
 
+## Animaux et météo
+- `src/animals.ts` : vaches, moutons, poules, poissons, chien et chat. `src/animalview.ts` les dessine (un seul objet par animal, pattes animées dans le shader). Les identifiants 479 à 484 ne servent qu'à la bibliothèque, jamais à la grille.
+- Animaux sauvages : déduits de la graine, morceau par morceau. Ils ne sont pas sauvegardés, ne changent pas le relief, et quittent un morceau où l'on a changé plus de 24 cases.
+- Animaux posés (120 au plus) : rangés dans `World.signs` à la hauteur `BEYOND` (1000), hors du monde : x est un numéro, z est l'auteur. Annuler, la sauvegarde et le mode à plusieurs marchent donc comme pour les panneaux.
+- Déplacements : rien ne passe par le réseau. Chaque animal choisit un but d'après l'heure et son numéro, donc tous les appareils l'envoient au même endroit, à quelques pas près.
+- Chien et chat suivent leur maître (celui qui les a posés), se téléportent s'ils sont trop loin, et s'assoient quand on les touche.
+- `src/weather.ts` : pluie, neige, orage. En automatique, une tranche de cinq minutes tirée de la graine et de l'heure ; neige dans les pays froids, rien dans le désert. Le réglage appartient au monde (case 0, `SKY`, 0). La foudre et la neige ne changent aucun bloc.
+
 ## Sauvegarde en ligne
 - `src/cloud.ts` rapproche les mondes de l'appareil et leur copie dans le Worker Cloudflare « sauvegarde », partagé avec d'autres applis. Son adresse publique est dans `.env` ; vide, la fonction est masquée. Aucun secret dans ce dépôt.
 - Le joueur a un code (16 caractères, tiré au hasard). Sous ce code : le sommaire de ses mondes. Chaque monde est rangé sous un code calculé à partir du premier.

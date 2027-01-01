@@ -9,6 +9,8 @@ export const PROTOCOL = 3, MAX_PLAYERS = 4, NAME_LONG = 16;
 export const MAX_EDITS = 4000, MAX_TEXT = 200;
 /** Voitures dans une partie, et mèches annoncées par envoi. */
 export const MAX_CARS = 400, MAX_LIT = 300;
+/** Hauteur, au-dessus de tout bloc, des notes qui ne tiennent à aucune case : animaux (animals.ts), météo (weather.ts). Leur z est leur auteur. */
+export const BEYOND = 1000, SKY = 1001;
 export interface Rights { host: boolean; build: boolean; brk: boolean }
 
 const free = (id: number) => id === AIR || (id >= FLOW && id < FLOW + 7);

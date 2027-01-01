@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { IS_RAIL, TRAIN, WAGON } from '../src/blocks';
 import { CS, H } from '../src/terrain';
-import { cleanName, LIT, MAX_CARS, MAX_EDITS, MAX_LIT, MAX_PLAYERS, MAX_TEXT, mayBlast, mayChange, mayWrite, ownerAfter, PROTOCOL, sameThing, type NewParty, type Person, type Sign, type ToClient, type ToServer, type WireCar, type WireTrain, type Why } from '../src/rules';
+import { BEYOND, cleanName, LIT, MAX_CARS, MAX_EDITS, MAX_LIT, MAX_PLAYERS, MAX_TEXT, mayBlast, mayChange, mayWrite, ownerAfter, PROTOCOL, sameThing, type NewParty, type Person, type Sign, type ToClient, type ToServer, type WireCar, type WireTrain, type Why } from '../src/rules';
 
 /**
  * Serveur des parties à plusieurs de Cubaterre : un Worker et un Durable Object par partie.
@@ -280,7 +280,7 @@ export class Partie extends DurableObject<Env> {
     }
     for (const s of Array.isArray(m.s) ? m.s.slice(0, 200) : []) {
       if (!Array.isArray(s) || !whole(s[0], s[1], s[2]) || typeof s[3] !== 'string') continue;
-      const owner = this.cells(`${s[0] >> 4},${s[2] >> 4}`).get((s[0] & 15) + (s[2] & 15) * CS + s[1] * CS * CS)?.[1] ?? 0;
+      const owner = s[1] >= BEYOND ? s[2] : this.cells(`${s[0] >> 4},${s[2] >> 4}`).get((s[0] & 15) + (s[2] & 15) * CS + s[1] * CS * CS)?.[1] ?? 0;
       if (mayWrite(me, me.id, owner)) texts.push(this.write(s)); else back.push([s[0], s[1], s[2], this.texts.get(s.slice(0, 3).join())?.[3] ?? '']);
     }
     if (done.length || texts.length) this.others(ws, { t: 'set', by: me.id, e: done, ...(texts.length ? { s: texts } : {}) });
