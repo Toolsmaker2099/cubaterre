@@ -102,6 +102,10 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 - `src/garden.ts` : ce qui pousse. Tirage au sort toutes les 4 secondes, deux fois plus rapide sous la pluie, seulement près des joueurs. Un légume ne fait que changer d'état ; un arbre pose de vrais blocs, rattachés au coup qui l'a planté.
 - À plusieurs, un seul appareil fait pousser chaque plante (`Party.tends`). Un visiteur peut arroser et récolter, mais pas faire grandir un arbre.
 
+## Tourner
+- `src/turn.ts` : objets concernés, et quart de tour d'un objet déjà posé (`quarter`). Un lit pivote autour de ses pieds. `spin` dans `src/main.ts` décale le regard au moment de poser.
+- L'aperçu utilise `Ghost` en mode détaillé. Un nouvel objet orienté s'ajoute à `AHEAD`.
+
 ## Habitants
 - `src/villagers.ts` : six métiers (identifiants 565 à 570, jamais dans la grille ; libres dès 571), 40 habitants au plus. `src/folkview.ts` les dessine avec les mêmes apparences que le personnage (`look.ts`), en un seul objet chacun.
 - Rangés dans `World.signs` comme les animaux posés (mot `habitant`), donc sauvegardés, partagés et annulables. Une ancienne version du jeu les ignore.

@@ -179,6 +179,13 @@ export class Party {
     this.refuse(!this.on || !m ? 'Connexion perdue : tu peux te promener, mais pas construire.' : !m.build ? this.askHost('de construire') : `C'est ${this.nameOf(owner)} qui l'a construit. ${this.askHost('de casser chez les autres')}`);
     return false;
   }
+  /** Tourner un objet change la construction : il faut les mêmes droits que pour le casser. */
+  mayTurn(x: number, y: number, z: number): boolean {
+    const m = this.mine, owner = this.owner(x, y, z);
+    if (this.on && m && (m.host || (m.build && (m.brk || owner === 0 || owner === m.id)))) return true;
+    this.refuse(!this.on || !m ? 'Connexion perdue : tu peux te promener, mais pas construire.' : !m.build ? this.askHost('de construire') : `C'est ${this.nameOf(owner)} qui l'a construit. ${this.askHost('de casser chez les autres')}`);
+    return false;
+  }
   mayWrite(x: number, y: number, z: number): boolean {
     const m = this.mine;
     if (this.on && m && mayWrite(m, m.id, this.owner(x, y, z))) return true;

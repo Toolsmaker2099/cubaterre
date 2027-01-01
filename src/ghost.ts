@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { AIR, BLOCKS, IS_SHAPED } from './blocks';
 import type { Cell, Mirror } from './pattern';
-import { itemParts } from './shapes';
+import { drawParts, itemParts } from './shapes';
+import { meanOf } from './textures';
 import type { Vec } from './world';
 
 const FULL = [0, 0, 0, 16, 16, 16];
@@ -28,7 +29,7 @@ export class Ghost {
     scene.add(this.box, this.plane, ...this.dots);
   }
   /** `list` : même tableau tant que rien ne change. `erase` : montrer la zone sans la remplir. */
-  update(list: Cell[], points: Vec[], mirror: Mirror | null, eye: Vec, zone: boolean, time: number): void {
+  update(list: Cell[], points: Vec[], mirror: Mirror | null, eye: Vec, zone: boolean, time: number, fine = false): void {
     this.dots.forEach((d, i) => { const p = points[i]; d.visible = !!p; if (p) d.position.set(p.x + 0.5, p.y + 0.5, p.z + 0.5); });
     this.plane.visible = !!mirror;
     if (mirror) { const x = mirror.axis === 'x'; this.plane.position.set(x ? mirror.at + 0.5 : eye.x, eye.y + 4, x ? eye.z : mirror.at + 0.5); this.plane.rotation.y = x ? Math.PI / 2 : 0; }
@@ -42,18 +43,20 @@ export class Ghost {
     for (const c of list) { lo.min(new THREE.Vector3(c.x, c.y, c.z)); hi.max(new THREE.Vector3(c.x + 1, c.y + 1, c.z + 1)); at.set(`${c.x},${c.y},${c.z}`, c.id); }
     this.box.scale.copy(hi).sub(lo).addScalar(0.02); this.box.position.copy(lo).add(hi).multiplyScalar(0.5);
     if (zone) return;
+    // Un objet qu'on va poser se dessine en détail : on voit de quel côté il est tourné.
+    const parts = fine ? list.flatMap(c => drawParts(c.id, () => AIR).map(p => ({ x: c.x, y: c.y, z: c.z, id: c.id, b: p.b as readonly number[], tint: p.tex === undefined ? BLOCKS[c.id].color : meanOf(p.tex) }))) : null;
     // Seulement l'extérieur : l'intérieur d'un gros volume ne se verrait pas.
     const gone = list.every(c => c.id === AIR), full = (x: number, y: number, z: number) => { const id = at.get(`${x},${y},${z}`); return id !== undefined && (gone || (id !== AIR && !IS_SHAPED[id])); };
-    const seen = list.filter(c => (gone || c.id !== AIR) && !(full(c.x + 1, c.y, c.z) && full(c.x - 1, c.y, c.z) && full(c.x, c.y + 1, c.z) && full(c.x, c.y - 1, c.z) && full(c.x, c.y, c.z + 1) && full(c.x, c.y, c.z - 1)));
+    const seen: { x: number; y: number; z: number; id: number; b?: readonly number[]; tint?: number }[] = parts ?? list.filter(c => (gone || c.id !== AIR) && !(full(c.x + 1, c.y, c.z) && full(c.x - 1, c.y, c.z) && full(c.x, c.y + 1, c.z) && full(c.x, c.y - 1, c.z) && full(c.x, c.y, c.z + 1) && full(c.x, c.y, c.z - 1)));
     const m = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), this.mat, Math.max(1, seen.length)), t = new THREE.Matrix4(), color = new THREE.Color();
     // Faces plus ou moins claires, pour lire le volume sans éclairage.
     const shade = [0.86, 0.8, 1.06, 0.6, 0.94, 0.72], n = m.geometry.getAttribute('position').count;
     m.geometry.setAttribute('color', new THREE.BufferAttribute(Float32Array.from({ length: n * 3 }, (_, i) => shade[Math.floor(i / 12)]), 3)); this.mat.vertexColors = true;
     m.count = seen.length; m.frustumCulled = false;
     seen.forEach((c, i) => {
-      const b = c.id === AIR ? FULL : bounds(c.id), g = 0.012;
+      const b = c.b ?? (c.id === AIR ? FULL : bounds(c.id)), g = 0.012;
       t.makeScale((b[3] - b[0]) / 16 + g, (b[4] - b[1]) / 16 + g, (b[5] - b[2]) / 16 + g).setPosition(c.x + (b[0] + b[3]) / 32, c.y + (b[1] + b[4]) / 32, c.z + (b[2] + b[5]) / 32);
-      m.setMatrixAt(i, t); m.setColorAt(i, color.setHex(c.id === AIR ? 0xff4a3a : BLOCKS[c.id].color, THREE.LinearSRGBColorSpace).multiplyScalar((c.x + c.y + c.z) & 1 ? 1 : 0.94));
+      m.setMatrixAt(i, t); m.setColorAt(i, color.setHex(c.id === AIR ? 0xff4a3a : c.tint ?? BLOCKS[c.id].color, THREE.LinearSRGBColorSpace).multiplyScalar((c.x + c.y + c.z) & 1 ? 1 : 0.94));
     });
     this.scene.add(m); this.mesh = m;
   }

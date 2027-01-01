@@ -15,6 +15,8 @@ export interface Actions {
   adjust(d: number): boolean;
   /** Joueurs et messages, dans une partie à plusieurs. */
   party(): void;
+  /** Tourne d'un quart de tour l'objet visé, ou celui qu'on va poser. */
+  turn(): void;
   map(): void;
   /** Annule le dernier coup, ou rétablit le dernier coup annulé. */
   undo(): void;
@@ -115,6 +117,7 @@ export class Input {
       if (e.code === 'KeyE') this.on.act('light', this.dragLook ? this.cursor : null);
       // La lettre compte, pas la position : M n'est pas au même endroit en AZERTY et en QWERTY.
       if (e.key.toLowerCase() === 'm') { e.stopImmediatePropagation(); this.on.map(); return; }
+      if (e.key.toLowerCase() === 'o') { this.on.turn(); return; }
       if (e.key.toLowerCase() === 'j') { this.on.party(); return; }
       if (e.code === 'KeyX') { e.stopImmediatePropagation(); this.on.build(); return; }
       if (e.code === 'KeyB') { this.on.library(); return; }
@@ -259,6 +262,7 @@ export class Input {
     // Dès que le doigt touche : en roulant, l'aiguillage arrive vite.
     for (const [id, side] of [['b-left', -1], ['b-right', 1]] as const) $(id).addEventListener('pointerdown', e => { e.preventDefault(); if (this.active) this.on.steer(side); });
     $('b-fire').addEventListener('click', () => this.on.act('light', null));
+    $('b-turn').addEventListener('click', () => { if (this.active) this.on.turn(); });
     $('b-fly').addEventListener('click', () => { if (this.active) this.on.toggleFly(); });
     $('b-view').addEventListener('click', () => { if (this.active) this.on.changeView(); });
     $('b-map').addEventListener('click', () => { if (this.active) this.on.map(); });

@@ -18,7 +18,7 @@ import { WorldMap } from './map';
 import { EYE, Player } from './player';
 import { keepStorage, setupPwa } from './pwa';
 import { convertRail, flipped, isSwitch, placeJunction, placeRail, watchRails } from './rails';
-import { canOpen, isOpen, plan, solidParts, toggle, watchShapes, type Placed } from './shapes';
+import { canOpen, isOpen, plan, solidParts, toggle, watchShapes, type Placed, type Target } from './shapes';
 import { boom, cry, chuff, clack, click, crackle, ding, lullaby, rumble, sound, thud, unlockSound, whistle, whoosh } from './sound';
 import { SignEditor } from './signeditor';
 import { CharacterScreen } from './character';
@@ -35,6 +35,7 @@ import { isCar, Trains, wrapAngle, type Ahead, type Car } from './trains';
 import { WorldView, type Eyes, type TimeOfDay } from './view';
 import { chunkKey, World, type Vec } from './world';
 import { setSky, SKIES, skyOf, type Sky } from './weather';
+import { quarter, turnsAhead, turnsPlaced } from './turn';
 import { isVillager, MOST_FOLKS, phrase, Villagers, type Folk } from './villagers';
 import { WorldsMenu } from './worldsmenu';
 
@@ -569,6 +570,38 @@ async function boot(): Promise<void> {
     writer.edit(first, name => { if (world === w && name.trim() && name.trim() !== first) folks.name(key, name); toast(`${name.trim() || first} habite ici maintenant.`); }, true, 'Nom de l\'habitant');
   };
   let lastBeast = 0;
+  // ---- Tourner ----
+  const NO_CELLS: Cell[] = [];
+  /** Quarts de tour ajoutés au regard pour le prochain objet posé. Revient à zéro quand on change d'objet. */
+  let spin = 0;
+  const free = (a: number, b: number, c: number) => b < H && IS_FREE[world.get(a, b, c)] === 1;
+  const planned = (held: number, hit: Target): Placed[] | string => {
+    const yaw = player.yaw + (turnsAhead(held) ? spin * Math.PI / 2 : 0);
+    return planHome(world, held, hit, yaw, free) ?? planMachine(world, held, hit, yaw, free) ?? planObject(world, held, hit, yaw, free) ?? plan(world, held, hit, yaw, free);
+  };
+  /** Ce que le bouton « Tourner » ferait maintenant. */
+  const turning = (): 'posé' | 'avant' | '' => (!playing || asleep || ride || seat || builder.tool || target.car || target.beast || target.folk ? '' : target.block && turnsPlaced(target.block.id) ? 'posé' : turnsAhead(hotbar.held) ? 'avant' : '');
+  const turn = () => {
+    if (writer.open) return;
+    const what = turning(), hit = target.block;
+    if (what === 'avant') { spin = (spin + 1) % 4; click(true); return; }
+    if (what !== 'posé' || !hit) return;
+    if (current.room && !party.mayTurn(hit.x, hit.y, hit.z)) return;
+    const list = quarter(world, hit.x, hit.y, hit.z);
+    if (!list) { toast('Pas la place de tourner ce lit : libère une case à côté de ses pieds.'); return; }
+    if (list.some(b => b.id !== AIR && touches(b)) || list.some(b => b.id !== AIR && someone(b))) { toast('Il n\'y a pas la place : recule un peu.'); return; }
+    // La case de l'ancienne tête se libère en dernier : si elle est refusée, le lit reste entier.
+    world.history.run(() => { const was = list.map(b => ({ ...b, id: world.get(b.x, b.y, b.z) })); for (let i = 0; i < list.length; i++) if (!world.apply(list[i])) { for (const b of was.slice(0, i).reverse()) world.apply(b); return; } thud('place'); });
+  };
+  /** Aperçu de l'objet qu'on va poser, recalculé seulement quand quelque chose change. */
+  let previewKey = '', preview: Cell[] = [];
+  const previewOf = (): Cell[] => {
+    const hit = target.block, held = hotbar.held;
+    if (!hit || turning() !== 'avant' || useOf(hit.id)) return NO_CELLS;
+    const list = planned(held, hit), ok = typeof list !== 'string' && !list.some(touches), key = ok ? list.map(b => `${b.x},${b.y},${b.z},${b.id}`).join() : '';
+    if (key !== previewKey) { previewKey = key; preview = ok ? list : NO_CELLS; }
+    return key ? preview : NO_CELLS;
+  };
   const act: Actions['act'] = (kind, at) => {
     if (!playing || asleep || writer.open) return;
     placeCamera(); if (kind !== 'pick') { view.avatar.swing(); swings++; }
@@ -668,9 +701,8 @@ async function boot(): Promise<void> {
       return;
     }
     if (held === WATER) { if (IS_FREE[world.get(x, y, z)] && world.apply({ x, y, z, id: held })) thud('place'); return; }
-    const free = (a: number, b: number, c: number) => b < H && IS_FREE[world.get(a, b, c)] === 1;
     if (reserved(world.get(x, y, z))) { toast('Cette place est gardée pour le pont-levis ou la barrière.'); return; }
-    const list = planHome(world, held, hit, player.yaw, free) ?? planMachine(world, held, hit, player.yaw, free) ?? planObject(world, held, hit, player.yaw, free) ?? plan(world, held, hit, player.yaw, free);
+    const list = planned(held, hit);
     if (typeof list === 'string') { toast(list); return; }
     if (list.some(touches) || list.some(b => BLOCKS[b.id].solid && someone(b)) || !applyAll(list)) return;
     thud('place');
@@ -693,6 +725,7 @@ async function boot(): Promise<void> {
     adjust: d => { const t = builder.tool; return !!t && builder.chips().some(c => c.id === 'plus') && builder.press(d > 0 ? 'plus' : 'moins'); },
     steer(side) { if (next && ride && !trains.driver(ride) && next.turned !== ((side === 1) === next.right)) flipSwitch(next.x, next.y, next.z); },
     toggleFly() { if (asleep) return; stand(); leave(); if (ride) return; player.flying = !player.flying; if (player.flying) player.vy = 3; },
+    turn,
     changeView() {
       const next: Record<Eyes, Eyes> = { dos: 'face', face: 'yeux', yeux: 'dos' };
       setEyes(next[prefs.eyes]); savePrefs(prefs); scope = 1; zoom = zoomGoal();
@@ -804,7 +837,7 @@ async function boot(): Promise<void> {
     toast(tips[id]());
   };
   const hotbar: Hotbar = new Hotbar({
-    chosen: id => { view.hold(id); explain(id); },
+    chosen: id => { spin = 0; view.hold(id); explain(id); },
     /** Le jeu continue derrière la bibliothèque, mais ne reçoit plus les commandes. */
     opened: open => { if (open) { input.stop(); local.set('blocs-vus', '1'); $('toast').classList.remove('show'); } else if (playing) { input.start(); explain(hotbar.held); } },
     allowed: () => playing && !writer.open && !asleep && !panel?.open && !tools.open,
@@ -961,14 +994,13 @@ async function boot(): Promise<void> {
   const resize = () => view.resize(innerWidth, innerHeight, auto.ratio);
   addEventListener('resize', resize); resize();
   let last = performance.now(), slow = { t: 0, n: 0 }, drift = 0, scoutX = 0, scoutZ = 0, arriving = false;
-  let useShown = '';
+  let useShown = '', turnShown = '';
   /** La dernière case d'une construction est posée. */
   const built = () => { thud('place'); builder.refresh(); if (!ride && !seat && !player.fits(player.x, player.y, player.z)) { player.unstick(); player.vx = player.vy = player.vz = 0; } };
   const useOf = (id: number) => (canOpen(id) ? (isOpen(id) ? 'Fermer' : 'Ouvrir') : isBed(id) ? 'Dormir' : isSign(id) ? 'Écrire' : id === PLACE ? 'Nommer' : isSwitch(id) ? 'Aiguiller' : TOGGLE[id] ? (isLit(id) ? 'Éteindre' : 'Allumer')
     : isLever(id) ? (IS_ACTIVE[id] ? 'Arrêter' : 'Activer') : isButton(id) ? 'Appuyer' : isBell(id) ? 'Sonner' : isTimer(id) ? 'Régler' : isLift(id) ? 'Monter ou descendre' : isBridge(id) || isBarrier(id) ? 'Actionner' : isSignal(id) || isPainting(id) ? 'Changer' : isSeat(id) ? 'S\'asseoir' : isRipe(id) ? 'Récolter' : isCrop(id) || isSapling(id) ? 'Arroser' : '');
   /** Ce que fera l'outil Câble sur ce bloc. */
   const wireOf = (id: number) => (isCommand(id) || (isLogic(id) && !wiring) ? 'Choisir' : wiring && isTarget(id) ? 'Relier' : '');
-  const NO_CELLS: Cell[] = [];
   const at3 = (p: Vec): [number, number, number] => [p.x, p.y, p.z];
   const undoButton = $('b-undo'), redoButton = $('b-redo');
   const dim = (b: HTMLElement, off: boolean) => { if (b.classList.toggle('off', off) !== (b.ariaDisabled === 'true')) b.ariaDisabled = String(off); };
@@ -1029,7 +1061,9 @@ async function boot(): Promise<void> {
     }
     next = playing && ride && trains.has(ride) && !trains.driver(ride) ? trains.ahead(ride) : null; showWays();
     tools.refresh();
-    if (playing && (builder.tool || builder.mirror)) view.ghost.update(builder.tool ? builder.cells() : NO_CELLS, builder.points, builder.mirror, player, builder.tool === 'copier', now); else view.ghost.hide();
+    if (playing && (builder.tool || builder.mirror)) view.ghost.update(builder.tool ? builder.cells() : NO_CELLS, builder.points, builder.mirror, player, builder.tool === 'copier', now);
+    else { const cells = previewOf(); if (cells.length) view.ghost.update(cells, NO_CELLS, null, player, false, now, true); else view.ghost.hide(); }
+    const turns = turning(); if (turns !== turnShown) { turnShown = turns; document.body.classList.toggle('can-turn', !!turns); }
     const tooled = !!builder.tool, drilling = playing && !tooled && hotbar.held === DRILL && !target.car, slice = drilling ? drill.aim(world, player, now) : null, bomb = !tooled && target.block && target.block.id in BOMBS ? target.block : null;
     if (drilling) view.highlightSlice(slice); else view.highlight(target.block, target.car && trains.pose(target.car));
     const lit = tnt.charges.reduce<(typeof tnt.charges)[number] | null>((a, c) => (a && BOMBS[a.id].radius >= BOMBS[c.id].radius ? a : c), null);
@@ -1037,7 +1071,7 @@ async function boot(): Promise<void> {
     view.cables.update(playing && hotbar.held === CABLE, world, circuit, wiring, player);
     view.trains.sync(trains); view.showCharges(tnt.charges);
     const use = ride ? 'Descendre' : seat ? 'Se lever' : tooled ? (builder.complete && !builder.direct && !builder.tooBig ? (builder.tool === 'copier' ? 'Copier' : 'Valider') : '') : target.beast ? beastUse(target.beast) : target.folk ? 'Parler' : target.car ? 'Monter à bord' : hotbar.held === CABLE && target.block ? wireOf(target.block.id) : bomb ? 'Allumer' : target.block ? (isBridge(target.block.id) ? (isDown(world.get(...at3(anchor(world, target.block)))) ? 'Relever' : 'Abaisser') : useOf(target.block.id)) : '';
-    const info = bomb && !ride ? `${BLOCKS[bomb.id].name} : cratère de ${craterWidth(bomb.id)} blocs` : slice && !use ? WAYS[slice.way] : use === 'Nommer' && target.block ? placeName(world.signs.get(`${target.block.x},${target.block.y},${target.block.z}`)?.[3]) + (input.touch ? '' : ' (E : renommer)') : '';
+    const info = bomb && !ride ? `${BLOCKS[bomb.id].name} : cratère de ${craterWidth(bomb.id)} blocs` : slice && !use ? WAYS[slice.way] : use === 'Nommer' && target.block ? placeName(world.signs.get(`${target.block.x},${target.block.y},${target.block.z}`)?.[3]) + (input.touch ? '' : ' (E : renommer)') : turns && !input.touch ? (use ? `E : ${use.toLowerCase()}, O : tourner` : 'O : tourner') : '';
     if (use + info !== useShown) {
       useShown = use + info; $('b-fire').textContent = use;
       $('hint').textContent = bomb ? (input.touch ? info : `E : allumer. ${info}`) : info || `E : ${use === 'Aiguiller' ? 'changer de voie' : use.toLowerCase()}`;
