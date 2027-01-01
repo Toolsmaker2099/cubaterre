@@ -1,7 +1,7 @@
 import type { Step } from './history';
 import { AIR, FLOW, IS_SOLID, IS_WATER, WATER, waterLevel } from './blocks';
 import { CS, H, SEA } from './terrain';
-import { chunkKey, type World } from './world';
+import { chunkKey, type Vec, type World } from './world';
 
 const TICK = 0.22, MAX_PER_TICK = 500;
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -32,6 +32,21 @@ export class Fluid {
       // Lac percé avant que l'eau sache se vider : la source est restée au-dessus du trou.
       else if (id === AIR && y < SEA && world.get(x, y + 1, z) === WATER) this.add(x, y + 1, z);
     }));
+  }
+  /** L'eau d'une mer ou d'un lac reviendrait-elle aussitôt dans cette case ? */
+  closes(x: number, y: number, z: number): boolean { return this.wanted(x, y, z) === WATER; }
+  /** Source la plus proche d'où vient l'eau de cette case, ou null. */
+  spring(x: number, y: number, z: number): Vec | null {
+    const w = this.world, list: Vec[] = [{ x, y, z }], seen = new Set([`${x},${y},${z}`]);
+    for (let i = 0; i < list.length && i < 4000; i++) {
+      const c = list[i], id = w.get(c.x, c.y, c.z), level = waterLevel(id);
+      if (id === WATER) return c;
+      for (const [a, u, b] of [[0, 1, 0], ...SIDES.map(([p, q]) => [p, 0, q])]) {
+        const p = { x: c.x + a, y: c.y + u, z: c.z + b }, k = `${p.x},${p.y},${p.z}`, l = waterLevel(w.get(p.x, p.y, p.z));
+        if (!seen.has(k) && (u ? l > 0 : l > level)) { seen.add(k); list.push(p); }
+      }
+    }
+    return null;
   }
   get pending(): number { return this.queue.size; }
 

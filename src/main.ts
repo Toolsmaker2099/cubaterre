@@ -236,7 +236,7 @@ async function boot(): Promise<void> {
   const ray = new THREE.Raycaster();
   type Aim = { block: ReturnType<World['raycast']>; car: Car | null; beast?: Beast | null; folk?: Folk | null };
   /** Eau en main, on peut viser une source pour la retirer. */
-  const aim = (at: { x: number; y: number } | null, water = false, far = REACH): Aim => {
+  const aim = (at: { x: number; y: number } | null, water: boolean | 'toute' = false, far = REACH): Aim => {
     const r = canvas.getBoundingClientRect();
     ray.setFromCamera(at ? new THREE.Vector2(((at.x - r.left) / r.width) * 2 - 1, 1 - ((at.y - r.top) / r.height) * 2) : new THREE.Vector2(), view.camera);
     const { origin, direction } = ray.ray, eye = new THREE.Vector3(player.x, player.y - player.sink + EYE, player.z);
@@ -253,6 +253,8 @@ async function boot(): Promise<void> {
     if (beast && (!block || beast.t < block.t) && (!car || beast.t < car.t)) return { block: null, car: null, beast: beast.beast };
     return car && (!block || car.t < block.t) ? { block: null, car: car.car } : { block, car: null };
   };
+  /** Eau en main : on vise aussi l'eau, d'un peu plus loin, pour pouvoir la retirer depuis la rive ou en volant. */
+  const aimWater = (at: { x: number; y: number } | null): Aim => { const a = aim(at, 'toute', 16); return a.block && IS_WATER[a.block.id] ? a : aim(at, 'toute'); };
   /** Joueurs à bord d'une voiture, `me` compris, dans un ordre identique chez tout le monde. */
   const aboard = (car: Car, me: number) => [...new Set([...[...party.mates.values()].filter(m => m.car === car.id).map(m => m.person.id), me])].sort((a, b) => a - b);
   /** Place debout sur le plancher : dans un wagon à deux, l'un devant et l'autre derrière. */
@@ -473,7 +475,7 @@ async function boot(): Promise<void> {
       if (!builder.complete) return;
       if (builder.tool === 'copier') { const c = builder.take(); if (c) { thud('place'); toast('Copié. Touche l\'endroit où poser la copie, ou Garder pour la mettre dans tes modèles.'); } else toast('Zone trop grande : copie-la en plusieurs fois.'); return; }
       if (current.room && !party.on) { toast('Connexion perdue : tu peux te promener, mais pas construire.'); return; }
-      if (bag && hotbar.held === AIR && builder.tool !== 'coller') { toast('Prends d\'abord un bloc en main.'); return; }
+      if (bag && hotbar.held === AIR && builder.tool !== 'coller' && builder.tool !== 'assecher') { toast('Prends d\'abord un bloc en main.'); return; }
       const lacks = bag?.lacks(builder.cells());
       if (lacks) { toast(`Il te manque ${lacks}.`); return; }
       const n = builder.commit();
@@ -482,7 +484,7 @@ async function boot(): Promise<void> {
       return;
     }
     spent = true;
-    const { block } = aim(at, false, FAR);
+    const { block } = aim(at, builder.tool === 'assecher' && 'toute', FAR);
     if (!block) { toast(`Vise un bloc, à ${FAR} blocs au plus.`); return; }
     if (kind === 'pick' || builder.tool === 'pipette') {
       const id = itemOf(block.id);
@@ -633,7 +635,7 @@ async function boot(): Promise<void> {
     if (kind === 'light' && seat) { stand(); return; }
     if (builder.tool) { useTool(kind, at); return; }
     if (hotbar.held === DRILL && kind === 'break') { dig(); return; }
-    const held = hotbar.held, { block: hit, car, beast, folk } = aim(at, (kind === 'break' && held === WATER) || (kind === 'place' && held === FISH));
+    const held = hotbar.held, { block: hit, car, beast, folk } = (kind === 'break' || kind === 'light') && held === WATER ? aimWater(at) : aim(at, (kind === 'place' && held === FISH));
     if (beast) { onBeast(beast, kind); return; }
     if (folk) { onFolk(folk, kind); return; }
     // Le bouton gardé enfoncé après un animal ne doit pas entamer le sol derrière lui.
@@ -659,6 +661,15 @@ async function boot(): Promise<void> {
       const n = circuit.cut(hit, mayWire);
       if (n) thud('break');
       toast(n ? `${n} câble${n > 1 ? 's' : ''} enlevé${n > 1 ? 's' : ''}.` : 'Aucun câble ici. Pour casser l\'objet, prends un bloc en main.');
+      return;
+    }
+    // Eau en main : Casser retire la source qui alimente l'eau visée, Assécher prépare tout le reste.
+    if (IS_WATER[hit.id] && held === WATER && kind !== 'place') {
+      spent = true;
+      if (kind === 'light') { builder.dry(hit); click(true); return; }
+      const s = fluid.spring(hit.x, hit.y, hit.z) ?? hit;
+      if (fluid.closes(s.x, s.y, s.z)) { toast(`Ici, l'eau revient toute seule. ${input.touch ? 'Touche Assécher' : 'Appuie sur E'} pour tout retirer.`); return; }
+      if (world.apply({ x: s.x, y: s.y, z: s.z, id: AIR })) { view.burst(s.x, s.y, s.z, BLOCKS[WATER].color); thud('break'); }
       return;
     }
     // Toucher une TNT l'allume ; les explosifs plus forts attendent le bouton Allumer ou la touche E.
@@ -804,7 +815,7 @@ async function boot(): Promise<void> {
   let toastTimer = 0;
   const told = new Set<number>();
   const tips: Record<number, () => string> = {
-    [WATER]: () => "L'eau s'écoule toute seule. Pour la retirer, casse le bloc où tu l'as posée en gardant l'eau en main.",
+    [WATER]: () => `L'eau s'écoule toute seule. Pour la retirer, garde l'eau en main, vise-la, puis ${input.touch ? 'touche Casser ou Assécher' : 'fais un clic gauche, ou appuie sur E pour tout assécher'}.`,
     [TNT]: () => (input.touch ? 'Pose la TNT, vise-la, puis touche Allumer. Recule !' : 'Pose la TNT, vise-la, puis appuie sur E pour allumer la mèche. Recule !'),
     ...Object.fromEntries([KEG, SUPER, MEGA].map(id => [id, () => `${BLOCKS[id].name} : cratère d'environ ${craterWidth(id)} blocs de large. ${input.touch ? 'Vise-la, touche Allumer' : 'Vise-la, appuie sur E'}, puis éloigne-toi : ${BOMBS[id].fuse} secondes.`.replaceAll('Vise-la', id === KEG ? 'Vise-le' : 'Vise-la')])),
     [DRILL]: () => (input.touch ? 'Garde Casser enfoncé et avance : la foreuse creuse une galerie de 3 sur 3. Regarde vers le bas ou le haut pour une pente.' : 'Garde le clic enfoncé et avance : la foreuse creuse une galerie de 3 sur 3. Regarde vers le bas ou le haut pour une pente.'),
@@ -890,7 +901,7 @@ async function boot(): Promise<void> {
     $('status').textContent = '';
     unlockSound(); keepStorage(); hasGame = true; playing = true; document.body.classList.add('playing'); play.blur(); input.start();
     if (input.touch) player.autoJump = true;
-    if (!local.get('blocs-vus')) toast(input.touch ? 'Nouveau : touche Blocs, au bout de la barre, pour choisir parmi tous les blocs et les couleurs.' : 'Nouveau : appuie sur B pour choisir parmi tous les blocs et les couleurs.');
+    if (!local.get('blocs-vus') && !bag) toast(input.touch ? 'Nouveau : touche Blocs, au bout de la barre, pour choisir parmi tous les blocs et les couleurs.' : 'Nouveau : appuie sur B pour choisir parmi tous les blocs et les couleurs.');
     if (!store.available) toast("Ce navigateur bloque la sauvegarde : tes constructions seront perdues à la fermeture.");
   });
 
@@ -1025,7 +1036,7 @@ async function boot(): Promise<void> {
   let useShown = '', turnShown = '';
   /** La dernière case d'une construction est posée. */
   const built = () => { thud('place'); builder.refresh(); if (!ride && !seat && !player.fits(player.x, player.y, player.z)) { player.unstick(); player.vx = player.vy = player.vz = 0; } };
-  const useOf = (id: number) => (canOpen(id) ? (isOpen(id) ? 'Fermer' : 'Ouvrir') : isBed(id) ? 'Dormir' : isSign(id) ? 'Écrire' : id === PLACE ? 'Nommer' : isSwitch(id) ? 'Aiguiller' : TOGGLE[id] ? (isLit(id) ? 'Éteindre' : 'Allumer')
+  const useOf = (id: number) => (IS_WATER[id] && hotbar.held === WATER ? 'Assécher' : canOpen(id) ? (isOpen(id) ? 'Fermer' : 'Ouvrir') : isBed(id) ? 'Dormir' : isSign(id) ? 'Écrire' : id === PLACE ? 'Nommer' : isSwitch(id) ? 'Aiguiller' : TOGGLE[id] ? (isLit(id) ? 'Éteindre' : 'Allumer')
     : isLever(id) ? (IS_ACTIVE[id] ? 'Arrêter' : 'Activer') : isButton(id) ? 'Appuyer' : isBell(id) ? 'Sonner' : isTimer(id) ? 'Régler' : isLift(id) ? 'Monter ou descendre' : isBridge(id) || isBarrier(id) ? 'Actionner' : isSignal(id) || isPainting(id) ? 'Changer' : isSeat(id) ? 'S\'asseoir' : isRipe(id) || (bag && id === APPLES) ? 'Récolter' : bag && id === WORKBENCH ? 'Fabriquer' : isCrop(id) || isSapling(id) ? 'Arroser' : '');
   /** Ce que fera l'outil Câble sur ce bloc. */
   const wireOf = (id: number) => (isCommand(id) || (isLogic(id) && !wiring) ? 'Choisir' : wiring && isTarget(id) ? 'Relier' : '');
@@ -1057,7 +1068,7 @@ async function boot(): Promise<void> {
     const idle = ready && !!current.room && (!playing || map.open || character.open);
     if (ready && !map.open && !character.open && (playing || current.room)) { animals.update(dt, player); folks.update(dt, player); }
     if (seat && !isSeat(world.get(seat.x, seat.y, seat.z))) stand();
-    if (idle) { if (!current.room || party.on) garden.update(dt); trains.update(dt, null, 0, false); if (ride && trains.has(ride)) followRide(dt); if (party.mayBuild) fluid.update(dt); tnt.update(dt); if (party.on) { circuit.update(dt); builder.update(6, built); } }
+    if (idle) { if (!current.room || party.on) garden.update(dt); trains.update(dt, null, 0, false); if (ride && trains.has(ride)) followRide(dt); if (party.mayBuild && !builder.drying) fluid.update(dt); tnt.update(dt); if (party.on) { circuit.update(dt); builder.update(6, built); } }
     // L'écran « Mon personnage » cache tout le monde : inutile de le dessiner derrière.
     if (ready && character.open) return;
     if (map.open) { map.frame(dt); return; }
@@ -1085,10 +1096,10 @@ async function boot(): Promise<void> {
       const zk = input.zoomKeys();
       if (zk) zoomBy(Math.exp(zk * dt * 1.6));
       zoom += (zoomGoal() - zoom) * (1 - Math.exp(-dt * 16));
-      steam(); if (!current.room || party.mayBuild) fluid.update(dt); tnt.update(dt); if (!current.room || party.on) { if (!ride && !seat && player.grounded) circuit.press({ x: Math.floor(player.x), y: Math.floor(player.y + 0.05), z: Math.floor(player.z) }); circuit.update(dt); builder.update(8, built); } placeCamera();
+      steam(); if ((!current.room || party.mayBuild) && !builder.drying) fluid.update(dt); tnt.update(dt); if (!current.room || party.on) { if (!ride && !seat && player.grounded) circuit.press({ x: Math.floor(player.x), y: Math.floor(player.y + 0.05), z: Math.floor(player.z) }); circuit.update(dt); builder.update(8, built); } placeCamera();
       shake = Math.max(0, shake - dt * 2);
       if (shake) { view.camera.rotation.x += Math.sin(now / 17) * shake * 0.03; view.camera.rotation.z = Math.sin(now / 23) * shake * 0.03; }
-      target = asleep || writer.open || panel?.open || (input.dragLook && !input.touch) ? { block: null, car: null } : builder.tool ? { block: aim(null, false, FAR).block, car: null } : aim(null, hotbar.held === WATER);
+      target = asleep || writer.open || panel?.open || (input.dragLook && !input.touch) ? { block: null, car: null } : builder.tool ? { block: aim(null, builder.tool === 'assecher' && 'toute', FAR).block, car: null } : hotbar.held === WATER ? aimWater(null) : aim(null);
       if (builder.tool) { builder.look(player.yaw, player.y); builder.aim(target.block); }
       drift = 0;
       if (raw < 0.5) { slow.t += raw; slow.n++; }
