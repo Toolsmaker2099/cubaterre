@@ -102,6 +102,17 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 - `src/garden.ts` : ce qui pousse. Tirage au sort toutes les 4 secondes, deux fois plus rapide sous la pluie, seulement près des joueurs. Un légume ne fait que changer d'état ; un arbre pose de vrais blocs, rattachés au coup qui l'a planté.
 - À plusieurs, un seul appareil fait pousser chaque plante (`Party.tends`). Un visiteur peut arroser et récolter, mais pas faire grandir un arbre.
 
+## Monde « Récolte »
+
+Un type de monde à part, à choisir à la création (lettre R). Tout s'y ramasse à la main, et on ne pose que ce qu'on a dans son sac. Les autres mondes gardent leurs blocs illimités.
+
+- `src/harvest.ts` : ce que donne et coûte chaque bloc (`trade`), le sac (`Bag`), les recettes (`RECIPES`), le lait, la laine et les œufs. Le sac suit `World.apply` ; `World.freely` marque ce qui se fait tout seul (une plante pousse, une mèche brûle).
+- `src/craft.ts` : la recette affichée en bas de la bibliothèque. Les recettes sans `hand` demandent un établi tout près.
+- Minerais, fleurs et légumes sauvages : `Terrain.riches`.
+- Annuler un coup reprend ce qu'il avait donné ; si c'est déjà dépensé, l'annulation est refusée.
+- On y joue seul. La foreuse et les outils Vider, Aplanir et Combler n'y sont pas.
+- Un nouveau bloc de la bibliothèque a besoin d'une recette ou d'un texte dans `WHERE`.
+
 ## Tourner
 - `src/turn.ts` : objets concernés, et quart de tour d'un objet déjà posé (`quarter`). Un lit pivote autour de ses pieds. `spin` dans `src/main.ts` décale le regard au moment de poser.
 - L'aperçu utilise `Ghost` en mode détaillé. Un nouvel objet orienté s'ajoute à `AHEAD`.

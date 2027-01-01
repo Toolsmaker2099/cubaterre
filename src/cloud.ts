@@ -58,9 +58,9 @@ async function unpack(text: string): Promise<Packed> {
 }
 const special = (k?: Kind) => (k && k !== 'varie' ? [k] : []);
 /** Empreinte de ce qui est construit : tout sauf la position du joueur et les dates. */
-async function built(w: { room?: Room; kind?: Kind; seed: number; name: string; trains: SavedCar[][]; signs?: SavedSign[]; chunks: SavedChunk[] }): Promise<string> {
+async function built(w: { player?: SavedPlayer | null; room?: Room; kind?: Kind; seed: number; name: string; trains: SavedCar[][]; signs?: SavedSign[]; chunks: SavedChunk[] }): Promise<string> {
   // Le type n'entre en compte que s'il n'est pas « varie », et les panneaux que s'il y en a : les empreintes déjà enregistrées restent valables.
-  const text = JSON.stringify([...special(w.kind), w.seed, w.name, w.trains, [...w.chunks].sort((x, y) => (x[0] < y[0] ? -1 : 1)), ...(w.signs?.length ? [[...w.signs].map(q => q.join()).sort()] : []), ...(w.room ? [w.room.code] : [])]);
+  const text = JSON.stringify([...special(w.kind), w.seed, w.name, w.trains, [...w.chunks].sort((x, y) => (x[0] < y[0] ? -1 : 1)), ...(w.signs?.length ? [[...w.signs].map(q => q.join()).sort()] : []), ...(w.room ? [w.room.code] : []), ...(w.player?.bag ? [w.player.bag] : [])]);
   return letters(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))));
 }
 
@@ -175,7 +175,7 @@ export class Cloud {
     const { name, seed, kind, room, player, trains, signs, created, updated, stamp, version } = w.row;
     const r = await this.put(await worldCode(code, id), await pack({ ...(room ? { v: 4, room, ...(kind ? { kind } : {}), ...(signs?.length ? { signs } : {}) } : signs?.length ? { v: 3, signs, ...(special(kind).length ? { kind } : {}) } : special(kind).length ? { v: 2, kind } : { v: 1 }), name, seed, player, trains, created, updated, chunks: w.chunks }), version);
     if (r.status === 409) { if (await this.pull(code, id) && again) await this.send(code, id, false); }
-    else await this.store.sent(id, stamp, r.headers.get(HDR) ?? '', await built({ name, seed, kind, room, trains, signs, chunks: w.chunks }));
+    else await this.store.sent(id, stamp, r.headers.get(HDR) ?? '', await built({ name, seed, kind, room, player, trains, signs, chunks: w.chunks }));
   }
   /** Reprend la version en ligne. Si les deux côtés ont construit, celle de l'appareil devient un monde à part.
    * Renvoie vrai si c'est la version d'ici qu'il faut envoyer. */

@@ -30,6 +30,8 @@ export class History {
   private flipping: Step | null = null;
   constructor(private world: World) {}
 
+  /** Coup que le prochain « annuler » ou « rétablir » va changer. */
+  next(back: boolean): Step | null { return (back ? this.done : this.undone).at(-1) ?? null; }
   get canUndo(): boolean { return this.done.length > 0; }
   get canRedo(): boolean { return this.undone.length > 0; }
   /** Un coup est en train d'être annulé ou rétabli : ses suites sont déjà notées, elles ne doivent pas se rejouer. */
