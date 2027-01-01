@@ -82,9 +82,12 @@ export const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, COBBLE = 4, SAND = 5, SNOW
   /** Jardin : six fleurs, terre labourée, quatre légumes de quatre étapes, trois pousses, feuillage à pommes. */
   FLOWER = 538, SOIL = 544, CARROT = 545, SAPLING = 561, APPLES = 564,
   /** Habitants, dans l'ordre de ROLES : jamais dans la grille (voir villagers.ts). */
-  VILLAGER = 565;
+  VILLAGER = 565,
+  /** Monde « Récolte » seulement (voir harvest.ts) : quatre minerais, l'établi, puis ce qui va dans le sac mais jamais dans la grille. */
+  COAL_ORE = 571, IRON_ORE = 572, GOLD_ORE = 573, CRYSTAL_ORE = 574, WORKBENCH = 575,
+  COAL = 576, IRON = 577, GOLD = 578, CRYSTAL = 579, APPLE = 580, MILK = 581, EGG = 582;
 export const ANIMALS = [COW, COW + 1, COW + 2, COW + 3, COW + 4, COW + 5];
-  // Prochains identifiants libres : 199, 297 à 299, 350 à 359 pour les rails, puis dès 571 (200 à 209 réservés aux explosifs, 300 à 339 aux aiguillages). Les morceaux sont en 16 bits.
+  // Prochains identifiants libres : 199, 297 à 299, 350 à 359 pour les rails, puis dès 583 (200 à 209 réservés aux explosifs, 300 à 339 aux aiguillages). Les morceaux sont en 16 bits.
 
 /** Les douze teintes : nom, accord au masculin et au féminin, couleur. L'ordre est enregistré dans les sauvegardes. */
 export const HUES: { m: string; f: string; color: number }[] = [
@@ -119,8 +122,10 @@ export const T = {
   painting: 109, flower: 115,
   /** Deux couches par légume : en train de pousser, puis mûr. */
   crop: 121, soil: 129, sapling: 130, apples: 133,
+  /** Quatre minerais, dessus et côté de l'établi, sept matières du sac. */
+  ore: 134, benchTop: 138, benchSide: 139, goods: 140,
 } as const;
-export const LAYERS = 134;
+export const LAYERS = 147;
 
 export type Pass = 'opaque' | 'cutout' | 'glass' | 'water';
 export interface BlockDef {
@@ -270,6 +275,13 @@ BLOCKS[APPLES] = def('Feuillage à pommes', T.apples, T.apples, T.apples, 0x3f8f
 export const VILLAGERS = [0, 1, 2, 3, 4, 5].map(i => VILLAGER + i);
 ['Habitant', 'Habitante', 'Fermier', 'Cheffe de gare', 'Enfant', 'Grand-mère'].forEach((name, i) => { BLOCKS[VILLAGER + i] = { ...def(name, 0, 0, 0, 0xf0bd94), solid: false, opaque: false }; });
 
+// ---- Récolte ----
+['Minerai de charbon', 'Minerai de fer', 'Minerai d\'or', 'Minerai de cristal'].forEach((name, i) => { BLOCKS[COAL_ORE + i] = def(name, T.ore + i, T.ore + i, T.ore + i, [0x3a3a44, 0xc98f6c, 0xf2c53c, 0x7fe0ea][i]); });
+BLOCKS[WORKBENCH] = def('Établi', T.benchTop, T.benchSide, T.planks, 0xb67a4c);
+['Charbon', 'Fer', 'Or', 'Cristal', 'Pomme', 'Lait', 'Œuf'].forEach((name, i) => { BLOCKS[COAL + i] = { ...def(name, T.goods + i, T.goods + i, T.goods + i, 0xffffff), solid: false, opaque: false }; });
+/** Va dans le sac, mais ne se pose pas. */
+export const isGood = (id: number): boolean => id >= COAL && id <= EGG;
+
 /** Matière à choisir avant sa variante. `short` : nom de chaque variante sous sa case. */
 export interface Family { name: string; ids: number[]; short: string[] }
 /** Onglet de la bibliothèque : des blocs simples, puis des familles s'il y en a. */
@@ -323,7 +335,7 @@ export const itemOf = (id: number): number => BLOCKS[id]?.item ?? id;
 const table = (fn: (b: BlockDef, id: number) => boolean | undefined) => Uint8Array.from({ length: BLOCKS.length }, (_, i) => (BLOCKS[i] && fn(BLOCKS[i], i) ? 1 : 0));
 export const isAnimal = (id: number): boolean => id >= COW && id < COW + ANIMALS.length;
 /** Objets qui ne vont jamais dans la grille. */
-export const IS_ITEM = table((_, id) => id === TRAIN || id === WAGON || id === DRILL || id === CABLE || isAnimal(id) || (id >= VILLAGER && id < VILLAGER + VILLAGERS.length));
+export const IS_ITEM = table((_, id) => id === TRAIN || id === WAGON || id === DRILL || id === CABLE || isAnimal(id) || isGood(id) || (id >= VILLAGER && id < VILLAGER + VILLAGERS.length));
 export const IS_OPAQUE = table(b => b.opaque);
 export const IS_SOLID = table(b => b.solid);
 export const IS_WATER = table(b => b.pass === 'water');

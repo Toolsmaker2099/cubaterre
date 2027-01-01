@@ -36,7 +36,8 @@ export class Garden {
     }
   }
   /** Étape suivante, tout de suite. Faux s'il n'y a pas la place. */
-  grow(p: Vec): boolean {
+  grow(p: Vec): boolean { return this.world.freely(() => this.growth(p)); }
+  private growth(p: Vec): boolean {
     const id = this.world.get(p.x, p.y, p.z);
     if (isCrop(id)) return !isRipe(id) && this.world.apply({ ...p, id: id + 1 });
     if (!isSapling(id)) return false;

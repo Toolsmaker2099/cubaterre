@@ -38,6 +38,9 @@ export class World {
   readonly history = new History(this);
   /** À plusieurs : dit si le joueur a le droit de faire ce changement. */
   guard: ((edit: BlockEdit, before: number) => boolean) | null = null;
+  /** Ce qui change en ce moment se fait tout seul (une plante pousse, une mèche brûle) : le sac ne compte pas. */
+  free = false;
+  freely<T>(fn: () => T): T { const was = this.free; this.free = true; try { return fn(); } finally { this.free = was; } }
   private listeners: EditListener[] = [];
   private writers: SignListener[] = [];
   private loaders: ((c: Chunk) => void)[] = [];

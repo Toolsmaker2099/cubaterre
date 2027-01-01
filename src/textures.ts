@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BLOCKS, CROSS, DELAYS, DETECTOR, HUES, IS_RAIL, IS_TURBO, LAYERS, SWITCH, T, TORCH } from './blocks';
+import { BLOCKS, CROSS, DELAYS, DETECTOR, HUES, IS_RAIL, IS_TURBO, isGood, LAYERS, SWITCH, T, TORCH } from './blocks';
 import { rng } from './noise';
 import { itemParts } from './shapes';
 
@@ -98,6 +98,40 @@ function garden(leaf: ReturnType<typeof cells>, dirt: (x: number, y: number) => 
   const apple = (x: number, y: number, list: number[][]): Px | null => { for (const [a, b] of list) { const d = Math.hypot(x - a, y - b); if (d < 2.9) return d < 1.2 && x < a ? [255, 160, 140] : [216, 44, 46]; } return null; };
   paint(T.sapling + 2, (x, y) => (round(x, y) ? apple(x, y, [[11, 17], [19, 23], [20, 15.5]]) ?? crown(x, y) : trunk(x, y, 15)));
   paint(T.apples, (x, y) => { const q = leaf(x, y); return apple(x, y, [[7, 8], [22, 12], [13, 23], [27, 26]]) ?? (q.edge < 0.9 && q.id % 5 === 0 ? [40, 98, 58, 0] : mul(mix([44, 118, 66], [112, 180, 84], (q.id * 0.41) % 1), q.edge < 2 ? 0.78 : 1)); });
+}
+
+/** Minerais, établi et matières du sac. */
+function harvest(): void {
+  const at = (layer: number, x: number, y: number): RGB => { const i = (layer * S * S + y * S + x) * 4; return [PIXELS[i], PIXELS[i + 1], PIXELS[i + 2]]; };
+  const NO: Px = [200, 200, 200, 0];
+  const hues: [RGB, RGB, RGB][] = [[[34, 34, 42], [62, 62, 74], [20, 20, 26]], [[214, 154, 118], [240, 194, 160], [156, 100, 74]], [[248, 200, 58], [255, 236, 150], [190, 136, 24]], [[120, 226, 236], [226, 255, 255], [52, 150, 186]]];
+  hues.forEach(([mid, high, low], k) => paint(T.ore + k, (x, y) => {
+    for (const [a, b, r] of [[7, 8, 4.4], [20, 6, 3.2], [25, 17, 4.2], [12, 20, 4.6], [22, 27, 3.4], [4, 28, 2.6]]) {
+      const u = x - a, v = y - b, d = k === 3 ? Math.abs(u) + Math.abs(v) * 0.7 : Math.max(Math.abs(u), Math.abs(v)) * 0.72 + Math.hypot(u, v) * 0.36;
+      if (d < r) return d > r - 1.1 ? low : u < 0 && v > 0 ? high : mid;
+    }
+    return at(T.stone, x, y);
+  }));
+  paint(T.benchTop, (x, y) => (x < 2 || y < 2 || x > 29 || y > 29 ? [96, 62, 40] : x > 6 && x < 25 && y > 6 && y < 25 && (x % 9 === 7 || y % 9 === 7) ? [116, 76, 48] : mul(at(T.planks, x, y), 0.92)));
+  paint(T.benchSide, (x, y) => {
+    if (y > 25) return y === 26 ? [96, 62, 40] : mul(at(T.planks, x, y), 0.9);
+    if (x < 4 || x > 27) return [118, 78, 50];
+    // Un marteau et une scie pendus.
+    if (Math.abs(x - 10) < 1.2 && y > 6 && y < 20) return [176, 122, 74];
+    if (x > 5 && x < 15 && y > 17 && y < 23) return y > 21 ? [176, 184, 196] : [128, 136, 150];
+    if (x > 17 && x < 26 && y > 17 && y < 23) return [196, 74, 60];
+    if (x > 18 && x < 24 - (18 - y) * 0.12 && y > 6 && y < 18) return x < 20 && y % 2 ? [120, 128, 142] : [204, 212, 222];
+    return mul(at(T.planks, x, y), 0.62);
+  });
+  const lump = (x: number, y: number, [mid, high, low]: [RGB, RGB, RGB]): Px => { const d = Math.hypot((x - 15.5) / 12, (y - 14) / 10) + 0.1 * Math.sin(Math.atan2(y - 14, x - 15.5) * 5); return d > 1 ? NO : d > 0.86 ? low : (x * 0.6 + y) % 9 < 2.4 || (x < 14 && y > 17) ? high : mid; };
+  const ingot = (x: number, y: number, [mid, high, low]: [RGB, RGB, RGB]): Px => { const w = 13 - (y - 8) * 0.28; return y < 8 || y > 22 || Math.abs(x - 15.5) > w ? NO : y < 10 || Math.abs(x - 15.5) > w - 1.4 ? low : y > 17 ? high : mid; };
+  paint(T.goods, (x, y) => lump(x, y, [[46, 46, 56], [86, 88, 102], [24, 24, 30]]));
+  paint(T.goods + 1, (x, y) => ingot(x, y, [[190, 198, 210], [236, 240, 246], [122, 132, 148]]));
+  paint(T.goods + 2, (x, y) => ingot(x, y, [[246, 196, 54], [255, 236, 150], [180, 126, 20]]));
+  paint(T.goods + 3, (x, y) => { for (const [a, b, r, t] of [[16, 15, 5, 14], [8, 10, 3.4, 8], [24, 11, 3.4, 9]]) { const u = Math.abs(x - a) / r + Math.max(0, Math.abs(y - b) - t * 0.45) / (t * 0.55); if (u < 1) return u > 0.82 ? [52, 150, 186] : x < a ? [206, 252, 255] : [112, 214, 230]; } return NO; });
+  paint(T.goods + 4, (x, y) => (Math.abs(x - 16 - (y - 24) * 0.3) < 1.1 && y > 22 && y < 30 ? [104, 70, 44] : Math.hypot((x - 21) / 4, (y - 26) / 2) < 1 ? [96, 170, 78] : Math.hypot(x - 11.5, y - 13.5) < 9 || Math.hypot(x - 19.5, y - 13.5) < 9 ? (Math.hypot(x - 9, y - 18) < 2.6 ? [255, 176, 160] : x > 22 || y < 7 ? [176, 30, 38] : [220, 48, 50]) : NO));
+  paint(T.goods + 5, (x, y) => { const w = y < 20 ? 8 : y < 25 ? 8 - (y - 20) * 0.9 : 3.6; return y < 3 || y > 29 || Math.abs(x - 15.5) > w ? NO : y > 26 ? [72, 130, 206] : Math.abs(x - 15.5) > w - 1.2 || y < 4 ? [168, 196, 212] : y > 9 && y < 15 ? [72, 130, 206] : [252, 252, 248]; });
+  paint(T.goods + 6, (x, y) => { const d = Math.hypot((x - 15.5) / (y > 14 ? 9 - (y - 14) * 0.12 : 9), (y - 14) / (y > 14 ? 13 : 10)); return d > 1 ? NO : d > 0.88 ? [206, 168, 128] : x < 13 && y > 15 && d < 0.6 ? [255, 246, 230] : [244, 218, 184]; });
 }
 
 function build(): void {
@@ -328,6 +362,7 @@ function build(): void {
     });
   });
   garden(leaf, dirt, n8);
+  harvest();
   paint(T.bedrock, (x, y) => mix([40, 34, 50], [84, 74, 92], step(n8(x, y), 4)));
 }
 build();
@@ -374,6 +409,7 @@ export function blockIcon(id: number, size = 72): HTMLCanvasElement {
     q.putImageData(im, 0, 0);
     return c;
   };
+  if (isGood(id)) { g.drawImage(face(b.top, 1, 0), size * 0.1, size * 0.1, size * 0.8, size * 0.8); return out; }
   if (IS_RAIL[id]) {
     // Un tronçon de voie posé à plat, avec ses rails.
     const top = face(b.top, 1), q = top.getContext('2d')!;

@@ -1,5 +1,5 @@
-import { AIR, BEDROCK, DIRT, GRASS, LEAVES, LOG, SAND, SNOW, STONE, WATER } from './blocks';
-import { hash2, Noise } from './noise';
+import { AIR, BEDROCK, CARROT, COAL_ORE, CROPS, CRYSTAL_ORE, DIRT, FLOWER, FLOWERS, GOLD_ORE, GRASS, IRON_ORE, LEAVES, LOG, SAND, SNOW, SOIL, STONE, WATER } from './blocks';
+import { hash2, Noise, rng } from './noise';
 
 export const CS = 16, H = 96, SEA = 30;
 export const VOL = CS * CS * H;
@@ -18,6 +18,7 @@ export const KINDS = [
   { id: 'montagnes', letter: 'M', name: 'Montagnes', about: 'De hauts sommets enneigés et des vallées vertes.' },
   { id: 'desert', letter: 'D', name: 'Désert', about: 'Des dunes de sable et quelques oasis.' },
   { id: 'neige', letter: 'N', name: 'Neige', about: 'Un pays tout blanc, avec des sapins et des lacs.' },
+  { id: 'recolte', letter: 'R', name: 'Récolte', about: 'Ramasse tout à la main, creuse pour trouver du charbon, du fer, de l\'or et des cristaux, puis fabrique le reste à l\'établi. Seul, sans faim ni danger.' },
 ] as const;
 export type Kind = (typeof KINDS)[number]['id'];
 export const isKind = (k: unknown): k is Kind => KINDS.some(d => d.id === k);
@@ -83,6 +84,8 @@ export class Terrain {
   start(x: number, z: number): boolean {
     const h = this.height(x, z);
     if (h <= SEA + 2 || h >= 48) return false;
+    // Le bois est la première chose à ramasser : on commence près d'une forêt.
+    if (this.kind === 'recolte') return Math.abs(this.climate(x, z)) < 0.2 && this.density(x, z) > 0.02;
     if (this.kind === 'varie') return Math.abs(this.climate(x, z)) < 0.2;
     return [[4, 0], [-4, 0], [0, 4], [0, -4]].every(([a, b]) => { const n = this.height(x + a, z + b); return n > SEA && Math.abs(n - h) <= 3; });
   }
@@ -115,7 +118,29 @@ export class Terrain {
       }
       if (this.wooded(h, top)) this.tree(d, x, h, z, wx, wz, top === SNOW);
     }
+    if (this.kind === 'recolte') this.riches(d, cx, cz);
     return d;
+  }
+
+  /** Monde « Récolte » : filons dans la pierre, fleurs et légumes sauvages dans l'herbe. */
+  private riches(d: Uint16Array, cx: number, cz: number): void {
+    const r = rng(Math.floor(hash2(this.seed + 55, cx, cz) * 2 ** 31)), n = (k: number) => Math.floor(r() * k);
+    for (const [ore, veins, size, low, high] of [[COAL_ORE, 9, 8, 6, 52], [IRON_ORE, 7, 6, 4, 40], [GOLD_ORE, 4, 4, 2, 24], [CRYSTAL_ORE, 3, 3, 2, 15]]) for (let v = 0; v < veins; v++) {
+      let x = n(CS), y = low + n(high - low), z = n(CS);
+      for (let k = 0; k < size; k++) {
+        if (d[idx(x, y, z)] === STONE) d[idx(x, y, z)] = ore;
+        const way = n(6), go = way & 1 ? 1 : -1;
+        if (way < 2) x = Math.max(0, Math.min(CS - 1, x + go)); else if (way < 4) z = Math.max(0, Math.min(CS - 1, z + go)); else y = Math.max(1, y + go);
+      }
+    }
+    for (let z = 0; z < CS; z++) for (let x = 0; x < CS; x++) {
+      const wx = cx * CS + x, wz = cz * CS + z, k = hash2(this.seed + 31, wx, wz);
+      if (k > 0.026) continue;
+      const h = this.height(wx, wz), i = idx(x, h, z), up = i + CS * CS;
+      if (d[i] !== GRASS || d[up] !== AIR) continue;
+      if (k < 0.021) d[up] = FLOWER + Math.floor(hash2(this.seed + 32, wx >> 3, wz >> 3) * FLOWERS.length);
+      else { d[i] = SOIL; d[up] = CARROT + 4 * Math.floor(hash2(this.seed + 33, wx, wz) * CROPS.length) + 3; }
+    }
   }
 
   /** Des arbres peuvent-ils pousser sur ce sol ? */

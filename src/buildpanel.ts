@@ -56,8 +56,9 @@ export class BuildPanel {
     if (open) { this.fill(); void this.mine(); } else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     this.on.opened(open);
   }
-  private tile(name: string, icon: HTMLCanvasElement, go: () => void): HTMLButtonElement {
+  private tile(name: string, icon: HTMLCanvasElement, go: () => void, id = ''): HTMLButtonElement {
     const b = button(), s = document.createElement('span');
+    if (id) b.dataset.tool = id;
     s.textContent = name; b.append(icon, s); b.addEventListener('click', () => { go(); this.toggle(false); });
     return b;
   }
@@ -65,7 +66,7 @@ export class BuildPanel {
   private fill(): void {
     if (this.made) return;
     this.made = true;
-    $('build-in').prepend(...GROUPS.flatMap(([title, ids]) => this.group(title, ids.map(id => this.tile(TOOLS[id].name, picture(ICONS[id]()), () => this.on.start(id))))),
+    $('build-in').prepend(...GROUPS.flatMap(([title, ids]) => this.group(title, ids.map(id => this.tile(TOOLS[id].name, picture(ICONS[id]()), () => this.on.start(id), id)))),
       ...this.group('Modèles tout prêts', MODELS.map((m, i) => this.tile(m.name, picture(cellsOf(m.make(m.sizes?.[0] ?? 0))), () => this.on.model(i)))));
   }
   private async mine(): Promise<void> {

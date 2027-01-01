@@ -27,7 +27,7 @@ export class Explosives {
 
   light(x: number, y: number, z: number, fuse?: number, push: Vec = { x: 0, y: 2.5, z: 0 }): void {
     const id = this.world.get(x, y, z), bomb = BOMBS[id];
-    if (!bomb || !this.world.apply({ x, y, z, id: AIR })) return;
+    if (!bomb || !this.world.freely(() => this.world.apply({ x, y, z, id: AIR }))) return;
     const c: Charge = { id, x: x + 0.5, y: y + 0.5, z: z + 0.5, vx: push.x, vy: push.y, vz: push.z, fuse: fuse ?? bomb.fuse, step: this.world.history.step, n: ++this.count, by: 0 };
     this.charges.push(c); this.announce(c, c.fuse);
   }

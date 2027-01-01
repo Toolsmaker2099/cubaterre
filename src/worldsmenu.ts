@@ -1,5 +1,5 @@
 import { cloudReady, readCode, type Cloud } from './cloud';
-import { GRASS, LEAVES, SAND, SNOW, STONE, WATER } from './blocks';
+import { GRASS, LEAVES, SAND, SNOW, STONE, WATER, WORKBENCH } from './blocks';
 import type { Store, WorldRow } from './storage';
 import { partyReady, pseudo, readParty } from './party';
 import { linkLabel, sendLink } from './partypanel';
@@ -20,7 +20,7 @@ interface Acts {
   enter(code: string): Promise<string | null>;
 }
 const NAME_MAX = 40;
-const FACE: Record<Kind, number> = { varie: LEAVES, plat: GRASS, iles: WATER, montagnes: STONE, desert: SAND, neige: SNOW };
+const FACE: Record<Kind, number> = { varie: LEAVES, plat: GRASS, iles: WATER, montagnes: STONE, desert: SAND, neige: SNOW, recolte: WORKBENCH };
 type Child = Node | string;
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: Child[]): HTMLElementTagNameMap[K] {
   const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e;
@@ -108,6 +108,7 @@ export class WorldsMenu {
   private together(r: WorldRow): HTMLElement {
     const box = el('div', { className: 'together-card' }), bad = (t: string) => { const p = el('p', { className: 'bad' }, t); p.setAttribute('role', 'alert'); return p; };
     const what = this.asking?.what;
+    if (r.kind === 'recolte') { box.append(el('p', {}, 'Monde « Récolte » : on y joue seul pour le moment.')); return box; }
     if (what === 'share' && !r.room) {
       const f = el('form', { className: 'ask' }, ...this.name(), el('p', { className: 'about' }, 'Tes invités arrivent en visiteurs. C\'est toi qui autorises à construire. Le monde reste ouvert quand tu n\'es pas là.'), ...(this.error ? [bad(this.error)] : []), el('button', { type: 'submit', className: 'go' }, 'Ouvrir à plusieurs'), button('Annuler', () => this.ask(null)));
       f.addEventListener('submit', e => { e.preventDefault(); pseudo.set(f.querySelector('input')!.value); if (pseudo.get()) void this.attempt({ what: 'share' }, f, () => this.acts.share()); });

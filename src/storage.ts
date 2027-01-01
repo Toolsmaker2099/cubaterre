@@ -5,7 +5,9 @@ import { chunkKey, type SavedSign } from './world';
 
 export interface SavedPlayer { x: number; y: number; z: number; yaw: number; pitch: number; flying: boolean; slot: number;
   /** Blocs de la barre. Absent avant la 0.7 : `slot` désigne alors une case de OLD_BAR. */
-  bar?: number[] }
+  bar?: number[];
+  /** Monde « Récolte » : ce que contient le sac, [objet, nombre]. */
+  bag?: [number, number][] }
 /** `key` : secret qui prouve qui on est dans cette partie. `guest` : monde d'un autre joueur, dont les blocs ne sont pas gardés ici. */
 export interface Room { code: string; key: string; guest?: true; host?: string }
 /** Fiche d'un monde. Les blocs modifiés sont rangés à part, morceau par morceau. */

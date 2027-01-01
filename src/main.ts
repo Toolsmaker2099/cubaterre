@@ -2,7 +2,8 @@ import './fonts.css';
 import './style.css';
 import * as THREE from 'three';
 import { KINDS, MOST_KEPT, Animals, type Beast } from './animals';
-import { AIR, ANIMALS, VILLAGERS, CARROT, CHAIR, CROPS, FLOWER, FLOWERS, PAINTING, SAPLING, SAPLINGS, SOFA, SOFAS, TABLE, BED, BEDROCK, BEDS, BLOCKS, BOMBS, AND, BARRIER, BELL, BRIDGE, BRAZIER, BUTTON, CABLE, CAMPFIRE, CANDLE, craterWidth, CROSS, DELAYS, DETECTOR, DOOR, DRILL, FLUE, GATE, HEARTH, IS_ACTIVE, IS_FREE, IS_RAIL, IS_SOURCE, IS_WATER, isAnimal, itemOf, KEG, LADDER, LEVER, LIFT, MEGA, OR, PLACE, PLATE, POST, RAIL, SIGN, SIGNAL, SUPER, SWITCH, TABLE_LAMP, TIMER, TNT, TOGGLE, TORCH, TRAIN, TRAPDOOR, TURBO, WAGON, WATER } from './blocks';
+import { AIR, ANIMALS, VILLAGERS, CARROT, CHAIR, CROPS, FLOWER, FLOWERS, PAINTING, SAPLING, SAPLINGS, SOFA, SOFAS, TABLE, BED, BEDROCK, BEDS, BLOCKS, BOMBS, AND, BARRIER, BELL, BRIDGE, BRAZIER, BUTTON, CABLE, CAMPFIRE, CANDLE, craterWidth, CROSS, DELAYS, DETECTOR, DOOR, DRILL, FLUE, GATE, HEARTH, IS_ACTIVE, IS_FREE, IS_RAIL, IS_SOURCE, IS_WATER, isAnimal, itemOf, KEG, LADDER, LEVER, LIFT, MEGA, OR, PLACE, PLATE, POST, RAIL, SIGN, SIGNAL, SUPER, SWITCH, TABLE_LAMP, TIMER, TNT, TOGGLE, TORCH, TRAIN, TRAPDOOR, TURBO, WAGON, WATER, APPLES, LEAVES, LOG, PLANKS, WORKBENCH } from './blocks';
+import { Bag, Can, Farm } from './harvest';
 import { Builder } from './builder';
 import { BuildPanel } from './buildpanel';
 import { Circuit } from './circuit';
@@ -74,7 +75,7 @@ async function boot(): Promise<void> {
   // ---- Sauvegarde automatique ----
   const dirty = new Set<number>();
   let timer = 0, lastSaved = '', trainsEdited = false;
-  const snapshot = (): SavedPlayer => ({ x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch, flying: player.flying, slot: hotbar.slot, bar: [...hotbar.ids] });
+  const snapshot = (): SavedPlayer => ({ x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch, flying: player.flying, slot: hotbar.slot, bar: [...hotbar.ids], ...(bag ? { bag: bag.save() } : {}) });
   const signature = () => JSON.stringify([snapshot(), trains.save()]);
   const save = async () => {
     clearTimeout(timer); timer = 0;
@@ -181,7 +182,7 @@ async function boot(): Promise<void> {
     });
     animals.voice = b => cry(b.kind.word, Math.hypot(b.x - player.x, b.y - player.y, b.z - player.z));
     trains = new Trains(w, {
-      lost: (at, kind) => { view.burst(at.x - 0.5, at.y, at.z - 0.5, BLOCKS[kind].color); thud('break'); },
+      lost: (at, kind) => { bag?.add(kind, 1, w.history.culprit(Math.floor(at.x), at.y, Math.floor(at.z))); view.burst(at.x - 0.5, at.y, at.z - 0.5, BLOCKS[kind].color); thud('break'); },
       coupled: () => thud('place'), bump: v => { if (v > 4) thud('break'); },
       turbo: at => { view.burst(at.x - 0.5, at.y, at.z - 0.5, BLOCKS[TURBO].color); whoosh(Math.hypot(at.x - player.x, at.y - player.y, at.z - player.z)); },
       shown: (cx, cz) => view.shows(cx, cz),
@@ -207,13 +208,17 @@ async function boot(): Promise<void> {
     // Les deux doivent être arrêtés, même si le premier n'avait rien en cours.
     w.history.cancel = s => [tnt.cancel(s), circuit.cancel(s), builder.cancel(s)].some(Boolean);
   };
+  /** Monde « Récolte » : le sac du joueur, la ferme et l'arrosoir. null ailleurs. */
+  let bag: Bag | null = null, farm = new Farm(), can = new Can();
   const settle = (o: Opened | null) => {
     enter(world); joining = '';
+    bag = current.kind === 'recolte' ? new Bag(world, o?.row.player?.bag) : null; farm = new Farm(); can = new Can();
+    document.body.classList.toggle('harvest', !!bag);
     if (o) { if (!o.row.room?.guest) trains.load(o.row.trains); world.loadSigns(o.row.signs); }
     for (const b of document.querySelectorAll<HTMLButtonElement>('[data-sky]')) b.setAttribute('aria-pressed', String(b.dataset.sky === skyOf(world)));
     if (!current.room) party.leave();
     else { if (!party.ready(current.room)) reach(current.room); party.attach(world, railnet, tnt); }
-    if (o?.row.player) { const { slot: _s, bar: _b, ...p } = o.row.player; Object.assign(player, { vx: 0, vy: 0, vz: 0 }, p); } else spawn();
+    if (o?.row.player) { const { slot: _s, bar: _b, bag: _g, ...p } = o.row.player; Object.assign(player, { vx: 0, vy: 0, vz: 0 }, p); } else spawn();
   };
   settle(saved);
   /** Change de monde. L'ancien doit déjà être enregistré. Sans `o`, crée un monde neuf. */
@@ -223,7 +228,7 @@ async function boot(): Promise<void> {
     hasGame = !!o?.row.player;
     world = new World(current.seed, o ? toEdits(o.chunks) : undefined, current.kind);
     if (o) local.set('monde', current.id);
-    settle(o); hotbar.load(o?.row.player); refreshMenu(); void worlds.refresh();
+    settle(o); hotbar.carry(bag); hotbar.load(o?.row.player); refreshMenu(); void worlds.refresh();
   };
   const openLatest = async () => { local.set('monde', null); show(await newest()); };
 
@@ -302,6 +307,7 @@ async function boot(): Promise<void> {
   /** Quelqu'un d'autre est trop près pour qu'un arbre grandisse ici ; ce joueur-ci, lui, se décale. */
   const crowded = (p: Vec) => bodies().slice(ride || seat ? 0 : 1).some(b => Math.hypot(b.x - p.x - 0.5, b.z - p.z - 0.5) < 3.2 && b.y > p.y - 2 && b.y < p.y + 9);
   const tend = (p: Vec, id: number) => {
+    if (bag && !isRipe(id) && !can.pour(p)) { toast('Déjà arrosé : laisse-lui un peu de temps.'); return; }
     if (isSapling(id)) {
       if (current.room && !party.mayWrite(p.x, p.y, p.z)) return;
       if (crowded(p)) { toast('Un joueur est trop près : l\'arbre attend.'); return; }
@@ -420,8 +426,11 @@ async function boot(): Promise<void> {
   };
   const travel = (back: boolean) => {
     if (!playing || asleep || writer.open) return;
+    const step = world.history.next(back), owed = bag?.owes(step, back);
+    if (owed) { toast(`Impossible : il te manque ${owed}.`); return; }
     const h = world.history, had = ride || seat || player.fits(player.x, player.y, player.z), list = back ? h.undo() : h.redo();
     if (!list) { toast(back ? 'Plus rien à annuler.' : 'Plus rien à rétablir.'); return; }
+    if (step) bag?.replay(step, back);
     hasEdit(); builder.refresh(); thud(back ? 'break' : 'place');
     if (had && !ride && !seat && !player.fits(player.x, player.y, player.z) && !player.makeRoom()) { player.unstick(); player.vx = player.vy = player.vz = 0; toast('Un bloc est revenu à ta place : te voilà juste à côté.'); return; }
     let near = Infinity;
@@ -464,6 +473,9 @@ async function boot(): Promise<void> {
       if (!builder.complete) return;
       if (builder.tool === 'copier') { const c = builder.take(); if (c) { thud('place'); toast('Copié. Touche l\'endroit où poser la copie, ou Garder pour la mettre dans tes modèles.'); } else toast('Zone trop grande : copie-la en plusieurs fois.'); return; }
       if (current.room && !party.on) { toast('Connexion perdue : tu peux te promener, mais pas construire.'); return; }
+      if (bag && hotbar.held === AIR && builder.tool !== 'coller') { toast('Prends d\'abord un bloc en main.'); return; }
+      const lacks = bag?.lacks(builder.cells());
+      if (lacks) { toast(`Il te manque ${lacks}.`); return; }
       const n = builder.commit();
       // Les premières cases tout de suite : annuler juste après retire bien cette construction.
       if (n) { thud('place'); builder.update(4, built); } else toast(builder.tooBig ? 'Trop grand : rapproche les deux points.' : 'Rien à changer ici.');
@@ -484,6 +496,7 @@ async function boot(): Promise<void> {
   };
   /** Refait de l'autre côté du miroir ce que le geste vient de changer. */
   const mirrorGesture = (list: (Cell & { before: number })[]) => {
+    if (bag?.lacks(list.map(e => reflect(e, builder.mirror!)))) { toast('Il n\'y a pas assez de blocs pour l\'autre côté du miroir.'); return; }
     for (const e of list) {
       const r = reflect(e, builder.mirror!), was = reflect({ ...e, id: e.before }, builder.mirror!).id, now = world.get(r.x, r.y, r.z);
       // Seulement si l'autre côté était pareil : on n'écrase rien de différent. Les mécanismes ne s'actionnent pas en double.
@@ -522,7 +535,7 @@ async function boot(): Promise<void> {
   const mayKeep = (b: Beast) => !current.room || (!!b.note && party.mayWrite(b.note[0], b.note[1], b.note[2]));
   /** Son maître est-il ce joueur ? Il est alors le seul à pouvoir le faire asseoir. */
   const isMine = (b: Beast) => !!b.note && (!current.room || (b.own || party.host?.id) === party.me);
-  const beastUse = (b: Beast) => (b.kind.pet && isMine(b) ? (b.sit ? 'Viens' : 'Assis') : b.kind.fish ? '' : 'Caresser');
+  const beastUse = (b: Beast) => (b.kind.pet && isMine(b) ? (b.sit ? 'Viens' : 'Assis') : b.kind.fish ? '' : (bag && farm.ready(b)?.use) || 'Caresser');
   const onBeast = (b: Beast, kind: 'break' | 'place' | 'pick' | 'light') => {
     const me = { x: player.x, y: player.y, z: player.z };
     if (kind === 'pick') { hotbar.take(b.kind.id); return; }
@@ -530,12 +543,14 @@ async function boot(): Promise<void> {
     if (kind === 'break') {
       if (!b.note) { animals.flee(b, me); animals.voice(b); return; }
       if (!mayKeep(b)) return;
-      animals.remove(b); view.burst(b.x - 0.5, b.y, b.z - 0.5, BLOCKS[b.kind.id].color); thud('break');
+      animals.remove(b); bag?.add(b.kind.id, 1); view.burst(b.x - 0.5, b.y, b.z - 0.5, BLOCKS[b.kind.id].color); thud('break');
       toast(`${b.name || b.kind.the} est parti${b.name || !b.kind.the.startsWith('La') ? '' : 'e'}. Annuler le fait revenir.`.replace('le fait', b.kind.the.startsWith('La') ? 'la fait' : 'le fait'));
       return;
     }
     if (b.kind.fish) return;
     b.from = me; animals.pet(b);
+    const gift = bag && farm.ready(b);
+    if (bag && gift) { farm.done(b); bag.add(gift.id, gift.n, null); hasEdit(); toast(gift.text); }
     if (b.kind.pet && isMine(b)) { const sit = !b.sit; animals.rest(b, sit); toast(`${b.name || b.kind.the} ${sit ? 't\'attend ici.' : 'te suit.'}`); }
   };
   const release = (id: number, p: Vec) => {
@@ -543,7 +558,7 @@ async function boot(): Promise<void> {
     spent = true;
     if (current.room && !party.mayBuild) { party.mayRail(); return; }
     if (animals.kept >= MOST_KEPT) { toast(`Il y a déjà ${MOST_KEPT} animaux dans ce monde. Retires-en un pour en poser un autre.`); return; }
-    const key = animals.add(kind, p, party.me);
+    const key = animals.add(kind, p, party.me); bag?.add(id, -1);
     thud('place'); cry(kind.word, 0);
     if (kind.pet) writer.edit('', name => { if (world === w && name.trim()) animals.name(key, name); toast(`${name.trim() || kind.the} te suit. ${input.touch ? 'Touche-le' : 'Vise-le et appuie sur E'} pour lui dire de s'asseoir.`); }, true, `Nom de ton ${kind.word}`);
   };
@@ -554,7 +569,7 @@ async function boot(): Promise<void> {
     spent = true; lastBeast = performance.now();
     if (kind === 'break') {
       if (current.room && !party.mayWrite(f.note[0], f.note[1], f.note[2])) return;
-      folks.remove(f); view.burst(f.x - 0.5, f.y + 0.5, f.z - 0.5, BLOCKS[f.id].color); thud('break');
+      folks.remove(f); bag?.add(f.id, 1); view.burst(f.x - 0.5, f.y + 0.5, f.z - 0.5, BLOCKS[f.id].color); thud('break');
       toast(`${f.name || f.role.the} quitte le village. Tu peux annuler pour changer d'avis.`);
       return;
     }
@@ -565,6 +580,7 @@ async function boot(): Promise<void> {
     spent = true;
     if (current.room && !party.mayBuild) { party.mayRail(); return; }
     if (folks.kept >= MOST_FOLKS) { toast(`Il y a déjà ${MOST_FOLKS} habitants dans ce monde. Retires-en un pour en poser un autre.`); return; }
+    bag?.add(id, -1);
     const key = folks.add(role, p, party.me), first = w.signs.get(key)![3].split('|')[5];
     thud('place');
     writer.edit(first, name => { if (world === w && name.trim() && name.trim() !== first) folks.name(key, name); toast(`${name.trim() || first} habite ici maintenant.`); }, true, 'Nom de l\'habitant');
@@ -602,6 +618,8 @@ async function boot(): Promise<void> {
     if (key !== previewKey) { previewKey = key; preview = ok ? list : NO_CELLS; }
     return key ? preview : NO_CELLS;
   };
+  /** Monde « Récolte » : n'en a-t-on plus ? Le dit alors au joueur. */
+  const short = (id: number) => { if (!bag || bag.has(id)) return false; const n = BLOCKS[id].name.toLowerCase(); toast(`Tu n'as plus ${/^[aeiouhéèêœ]/.test(n) ? 'd\'' : 'de '}${n}. Ouvre ton sac pour voir comment en avoir.`); return true; };
   const act: Actions['act'] = (kind, at) => {
     if (!playing || asleep || writer.open) return;
     placeCamera(); if (kind !== 'pick') { view.avatar.swing(); swings++; }
@@ -622,9 +640,9 @@ async function boot(): Promise<void> {
     if (kind === 'break' && performance.now() - lastBeast < 450) { lastBeast = performance.now(); return; }
     if (car) {
       if (kind === 'break' && current.room && (driven(car) || !party.mayRail(car.own))) return;
-      if (kind === 'break') { const p = trains.pose(car); trains.remove(car); view.burst(p.x - 0.5, p.y, p.z - 0.5, BLOCKS[car.kind].color); thud('break'); }
+      if (kind === 'break') { const p = trains.pose(car); trains.remove(car); bag?.add(car.kind, 1); view.burst(p.x - 0.5, p.y, p.z - 0.5, BLOCKS[car.kind].color); thud('break'); }
       else if (kind === 'pick') hotbar.take(car.kind);
-      else if (kind === 'place' && isCar(held)) { spent = true; if (current.room && (driven(car) || !party.mayRail())) return; if (trains.append(held, car)) thud('place'); else toast('Pas assez de voie pour accrocher une voiture de plus.'); }
+      else if (kind === 'place' && isCar(held)) { spent = true; if (current.room && (driven(car) || !party.mayRail())) return; if (short(held)) return; if (trains.append(held, car)) { bag?.add(held, -1); thud('place'); } else toast('Pas assez de voie pour accrocher une voiture de plus.'); }
       else { spent = true; board(car); }
       hasEdit();
       return;
@@ -645,6 +663,11 @@ async function boot(): Promise<void> {
     }
     // Toucher une TNT l'allume ; les explosifs plus forts attendent le bouton Allumer ou la touche E.
     if (hit.id in BOMBS && (kind === 'light' || (kind === 'place' && hit.id === TNT && held !== TNT))) { if (current.room && !party.mayBlast()) { spent = true; return; } tnt.light(hit.x, hit.y, hit.z); thud('place'); return; }
+    if (bag && (kind === 'light' || kind === 'place') && (hit.id === APPLES || (hit.id === WORKBENCH && (kind === 'light' || held !== WORKBENCH)))) {
+      spent = true;
+      if (hit.id === WORKBENCH) hotbar.toggle(true); else if (world.apply({ x: hit.x, y: hit.y, z: hit.z, id: LEAVES })) { view.burst(hit.x, hit.y, hit.z, 0xd8302e); thud('break'); }
+      return;
+    }
     if ((kind === 'light' || kind === 'place') && canOpen(hit.id)) { spent = true; useDoor(hit.x, hit.y, hit.z); return; }
     if (kind === 'light' || kind === 'place') {
       if (isSeat(hit.id) && (kind === 'light' || !isSeat(held))) { spent = true; stand(); sit(hit.x, hit.y, hit.z); return; }
@@ -664,6 +687,8 @@ async function boot(): Promise<void> {
       if (world.apply({ x: hit.x, y: hit.y, z: hit.z, id: AIR })) { view.burst(hit.x, hit.y, hit.z, BLOCKS[hit.id].color); thud('break'); }
       return;
     }
+    if (held === AIR) return;
+    if (short(held)) { spent = true; return; }
     const x = hit.x + hit.nx, y = hit.y + hit.ny, z = hit.z + hit.nz;
     if (y >= H) { toast('Limite de hauteur atteinte.'); return; }
     if (isAnimal(held)) {
@@ -679,7 +704,7 @@ async function boot(): Promise<void> {
       spent = true;
       if (!on) { toast(`${BLOCKS[held].name} : à poser sur un rail.`); return; }
       const done = trains.place(held, on.x, on.y, on.z, player.yaw);
-      if (done === 'full') toast('Il y a déjà une voiture ici.'); else { thud('place'); hasEdit(); }
+      if (done === 'full') toast('Il y a déjà une voiture ici.'); else { bag?.add(held, -1); thud('place'); hasEdit(); }
       return;
     }
     if (held === SWITCH || held === CROSS) {
@@ -841,8 +866,10 @@ async function boot(): Promise<void> {
     /** Le jeu continue derrière la bibliothèque, mais ne reçoit plus les commandes. */
     opened: open => { if (open) { input.stop(); local.set('blocs-vus', '1'); $('toast').classList.remove('show'); } else if (playing) { input.start(); explain(hotbar.held); } },
     allowed: () => playing && !writer.open && !asleep && !panel?.open && !tools.open,
+    bench: () => !!bag?.benchNear(player),
+    made: () => { hasEdit(); thud('place'); },
   });
-  hotbar.load(saved?.row.player);
+  hotbar.carry(bag); hotbar.load(saved?.row.player);
   const writer = new SignEditor(open => { if (open) { hotbar.toggle(false); input.stop(); $('toast').classList.remove('show'); } else if (playing) input.start(); });
 
   // ---- Menu ----
@@ -923,6 +950,7 @@ async function boot(): Promise<void> {
       if (o.row.room?.guest) { const bad = await visit(o.row.room, o.row); if (bad) tell(bad); } else show(o);
     },
     share: async () => {
+      if (bag) return 'Le monde « Récolte » se joue seul pour le moment.';
       hasGame = true; await save();
       const name = pseudo.get();
       try {
@@ -998,14 +1026,31 @@ async function boot(): Promise<void> {
   /** La dernière case d'une construction est posée. */
   const built = () => { thud('place'); builder.refresh(); if (!ride && !seat && !player.fits(player.x, player.y, player.z)) { player.unstick(); player.vx = player.vy = player.vz = 0; } };
   const useOf = (id: number) => (canOpen(id) ? (isOpen(id) ? 'Fermer' : 'Ouvrir') : isBed(id) ? 'Dormir' : isSign(id) ? 'Écrire' : id === PLACE ? 'Nommer' : isSwitch(id) ? 'Aiguiller' : TOGGLE[id] ? (isLit(id) ? 'Éteindre' : 'Allumer')
-    : isLever(id) ? (IS_ACTIVE[id] ? 'Arrêter' : 'Activer') : isButton(id) ? 'Appuyer' : isBell(id) ? 'Sonner' : isTimer(id) ? 'Régler' : isLift(id) ? 'Monter ou descendre' : isBridge(id) || isBarrier(id) ? 'Actionner' : isSignal(id) || isPainting(id) ? 'Changer' : isSeat(id) ? 'S\'asseoir' : isRipe(id) ? 'Récolter' : isCrop(id) || isSapling(id) ? 'Arroser' : '');
+    : isLever(id) ? (IS_ACTIVE[id] ? 'Arrêter' : 'Activer') : isButton(id) ? 'Appuyer' : isBell(id) ? 'Sonner' : isTimer(id) ? 'Régler' : isLift(id) ? 'Monter ou descendre' : isBridge(id) || isBarrier(id) ? 'Actionner' : isSignal(id) || isPainting(id) ? 'Changer' : isSeat(id) ? 'S\'asseoir' : isRipe(id) || (bag && id === APPLES) ? 'Récolter' : bag && id === WORKBENCH ? 'Fabriquer' : isCrop(id) || isSapling(id) ? 'Arroser' : '');
   /** Ce que fera l'outil Câble sur ce bloc. */
   const wireOf = (id: number) => (isCommand(id) || (isLogic(id) && !wiring) ? 'Choisir' : wiring && isTarget(id) ? 'Relier' : '');
   const at3 = (p: Vec): [number, number, number] => [p.x, p.y, p.z];
   const undoButton = $('b-undo'), redoButton = $('b-redo');
   const dim = (b: HTMLElement, off: boolean) => { if (b.classList.toggle('off', off) !== (b.ariaDisabled === 'true')) b.ariaDisabled = String(off); };
+  let gainsTimer = 0;
+  const gained = new Map<number, number>();
+  /** Affiche ce qui vient d'entrer dans le sac, et guide les premiers pas. */
+  const tellBag = (b: Bag) => {
+    b.dirty = false; hotbar.counts();
+    if (!b.news.size) return;
+    for (const [id, n] of b.news) gained.set(id, (gained.get(id) ?? 0) + n);
+    b.news.clear();
+    const e = $('gains');
+    e.textContent = [...gained].slice(-3).map(([id, n]) => `+${n} ${BLOCKS[id].name}`).join('   '); e.classList.add('show');
+    clearTimeout(gainsTimer); gainsTimer = setTimeout(() => { gained.clear(); e.classList.remove('show'); }, 1600);
+    const at = Number(local.get('recolte') ?? 0), next = b.has(WORKBENCH) ? 2 : b.has(LOG) || b.has(PLANKS) ? 1 : 0;
+    if (next <= at || hotbar.open && next === 1) return;
+    local.set('recolte', String(next));
+    toast(next === 1 ? 'Du bois ! Ouvre ton sac, onglet Construction : un tronc donne quatre planches.' : 'Pose ton établi, puis touche-le pour fabriquer des objets.');
+  };
   const frame = (now: number) => {
     requestAnimationFrame(frame);
+    if (bag?.dirty && ready) tellBag(bag);
     const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
     party.place = [player.x, player.y, player.z, player.yaw, player.pitch, (player.grounded || ride ? 1 : 0) | (player.flying ? 2 : 0) | (playing ? 0 : 4) | (seat ? 8 : 0), hotbar.held, swings, ride?.id ?? 0];
     // À plusieurs, le monde continue pendant que ce joueur regarde le menu ou la carte.
@@ -1089,6 +1134,6 @@ async function boot(): Promise<void> {
     view.render(dt, playing && player.submerged(eye.y, eye.x, eye.z), playing || !!current.room || !hasGame);
   };
   requestAnimationFrame(frame);
-  Object.assign(window, { cubaterre: { hotbar, builder, tools, map, board, party, panel, get fluid() { return fluid; }, get animals() { return animals; }, get folks() { return folks; }, get circuit() { return circuit; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0, kind = RAIL) => placeRail(world, x, y, z, yaw, kind), player, view, input, writer, setTime, get asleep() { return asleep; }, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
+  Object.assign(window, { cubaterre: { get bag() { return bag; }, get garden() { return garden; }, hotbar, builder, tools, map, board, party, panel, get fluid() { return fluid; }, get animals() { return animals; }, get folks() { return folks; }, get circuit() { return circuit; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0, kind = RAIL) => placeRail(world, x, y, z, yaw, kind), player, view, input, writer, setTime, get asleep() { return asleep; }, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
 }
 void boot();
