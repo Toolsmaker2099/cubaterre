@@ -113,8 +113,8 @@ export function signFace(id: number): { x: number; y: number; z: number; d: numb
 export const SIGN_LINES = 4, SIGN_CHARS = 16;
 /** Les câbles d'une commande s'écrivent comme un texte que personne ne peut taper : ce signe, puis « x,y,z; » pour chaque objet relié. */
 export const WIRED = '\u0001';
-/** Garde au plus quatre lignes courtes. */
-export const tidy = (t: string) => t[0] === WIRED ? (/^\u0001(-?\d{1,3},-?\d{1,3},-?\d{1,3};)+$/.test(t) && t.length <= 200 ? t : '') : t.replace(/\r/g, '').split('\n').slice(0, SIGN_LINES).map(l => [...l].slice(0, SIGN_CHARS).join('').trimEnd()).join('\n').trimEnd();
+/** Garde au plus quatre lignes courtes. Les câbles et les notes hors du monde (\u0002, voir rules.ts) ont leur propre forme. */
+export const tidy = (t: string) => t[0] === '\u0002' ? t.slice(0, 200) : t[0] === WIRED ? (/^\u0001(-?\d{1,3},-?\d{1,3},-?\d{1,3};)+$/.test(t) && t.length <= 200 ? t : '') : t.replace(/\r/g, '').split('\n').slice(0, SIGN_LINES).map(l => [...l].slice(0, SIGN_CHARS).join('').trimEnd()).join('\n').trimEnd();
 
 registerItem(POST, [0, 1, 2].flatMap(k => ({ 0: [box(4, 0, 4, 12, 2, 12), box(5, 2, 5, 11, 4, 11), box(7, 4, 7, 9, 16, 9)], 1: [box(7, 0, 7, 9, 16, 9)], 2: [box(7, 0, 7, 9, 2, 9), box(4, 2, 4, 12, 3, 12), lit(box(5, 3, 5, 11, 11, 11, T.lampGlass)), box(3.5, 11, 3.5, 12.5, 13, 12.5), box(6, 13, 6, 10, 15, 10)] } as Record<number, Part[]>)[k]
   .map((p): Part => ({ ...p, b: [p.b[0], p.b[1] + 16 * k, p.b[2], p.b[3], p.b[4] + 16 * k, p.b[5]] }))));

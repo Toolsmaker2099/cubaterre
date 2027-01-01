@@ -74,8 +74,11 @@ export const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, COBBLE = 4, SAND = 5, SNOW
   /** Barrière de passage : + d (vers le bout du bras) + 4 si fermée + 8 pour le bras. */
   BARRIER = 462,
   /** Outil qui relie une commande à un objet : jamais dans la grille. */
-  CABLE = 478;
-  // Prochains identifiants libres : 199, 297 à 299, 350 à 359 pour les rails, puis dès 479 (200 à 209 réservés aux explosifs, 300 à 339 aux aiguillages). Les morceaux sont en 16 bits.
+  CABLE = 478,
+  /** Animaux, dans l'ordre de ANIMALS : jamais dans la grille (voir animals.ts). */
+  COW = 479;
+export const ANIMALS = [COW, COW + 1, COW + 2, COW + 3, COW + 4, COW + 5];
+  // Prochains identifiants libres : 199, 297 à 299, 350 à 359 pour les rails, puis dès 485 (200 à 209 réservés aux explosifs, 300 à 339 aux aiguillages). Les morceaux sont en 16 bits.
 
 /** Les douze teintes : nom, accord au masculin et au féminin, couleur. L'ordre est enregistré dans les sauvegardes. */
 export const HUES: { m: string; f: string; color: number }[] = [
@@ -237,6 +240,8 @@ shaped(BRIDGE, 24, 'Pont-levis', T.planks, 0xd09a5c, i => ({ solid: i < 8 || (i 
 shaped(BARRIER, 16, 'Barrière de passage', T.iron, RED, i => ({ solid: i < 8 || (i & 4) > 0 }));
 BLOCKS[CABLE] = { ...def('Câble', 0, 0, 0, 0xee8130), solid: false, opaque: false };
 
+['Vache', 'Mouton', 'Poule', 'Poisson', 'Chien', 'Chat'].forEach((name, i) => { BLOCKS[COW + i] = { ...def(name, 0, 0, 0, [0x6b4630, 0xf2ede0, 0xffffff, 0xff8a3c, 0xc98a4a, 0xe09a4a][i]), solid: false, opaque: false }; });
+
 /** Matière à choisir avant sa variante. `short` : nom de chaque variante sous sa case. */
 export interface Family { name: string; ids: number[]; short: string[] }
 /** Onglet de la bibliothèque : des blocs simples, puis des familles s'il y en a. */
@@ -260,6 +265,7 @@ export const LIBRARY: Tab[] = [
     { name: 'Lits', ids: BEDS.map((_, i) => BED + 8 * i), short: BEDS.map(h => cap(HUES[h].m)) },
     { name: 'Explosifs', ids: [TNT, KEG, SUPER, MEGA], short: [TNT, KEG, SUPER, MEGA].map(id => BLOCKS[id].name) },
   ] },
+  { name: 'Animaux', ids: [...ANIMALS] },
   { name: 'Mécanismes', ids: [], families: [
     { name: 'Commandes', ids: [LEVER, BUTTON, PLATE, DETECTOR, CABLE], short: ['Levier', 'Bouton', 'Plaque au sol', 'Rail détecteur', 'Câble'] },
     { name: 'Logique', ids: [AND, OR, TIMER, CABLE], short: ['Bloc ET', 'Bloc OU', 'Minuterie', 'Câble'] },
@@ -279,8 +285,9 @@ export const itemOf = (id: number): number => BLOCKS[id]?.item ?? id;
 
 /** Un oui ou non par identifiant ; les numéros non utilisés valent 0. */
 const table = (fn: (b: BlockDef, id: number) => boolean | undefined) => Uint8Array.from({ length: BLOCKS.length }, (_, i) => (BLOCKS[i] && fn(BLOCKS[i], i) ? 1 : 0));
+export const isAnimal = (id: number): boolean => id >= COW && id < COW + ANIMALS.length;
 /** Objets qui ne vont jamais dans la grille. */
-export const IS_ITEM = table((_, id) => id === TRAIN || id === WAGON || id === DRILL || id === CABLE);
+export const IS_ITEM = table((_, id) => id === TRAIN || id === WAGON || id === DRILL || id === CABLE || isAnimal(id));
 export const IS_OPAQUE = table(b => b.opaque);
 export const IS_SOLID = table(b => b.solid);
 export const IS_WATER = table(b => b.pass === 'water');

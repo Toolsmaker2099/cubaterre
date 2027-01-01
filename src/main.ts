@@ -1,7 +1,8 @@
 import './fonts.css';
 import './style.css';
 import * as THREE from 'three';
-import { AIR, BED, BEDROCK, BEDS, BLOCKS, BOMBS, AND, BARRIER, BELL, BRIDGE, BRAZIER, BUTTON, CABLE, CAMPFIRE, CANDLE, craterWidth, CROSS, DELAYS, DETECTOR, DOOR, DRILL, FLUE, GATE, HEARTH, IS_ACTIVE, IS_FREE, IS_RAIL, IS_SOURCE, itemOf, KEG, LADDER, LEVER, LIFT, MEGA, OR, PLACE, PLATE, POST, RAIL, SIGN, SIGNAL, SUPER, SWITCH, TABLE_LAMP, TIMER, TNT, TOGGLE, TORCH, TRAIN, TRAPDOOR, TURBO, WAGON, WATER } from './blocks';
+import { KINDS, MOST_KEPT, Animals, type Beast } from './animals';
+import { AIR, ANIMALS, BED, BEDROCK, BEDS, BLOCKS, BOMBS, AND, BARRIER, BELL, BRIDGE, BRAZIER, BUTTON, CABLE, CAMPFIRE, CANDLE, craterWidth, CROSS, DELAYS, DETECTOR, DOOR, DRILL, FLUE, GATE, HEARTH, IS_ACTIVE, IS_FREE, IS_RAIL, IS_SOURCE, IS_WATER, isAnimal, itemOf, KEG, LADDER, LEVER, LIFT, MEGA, OR, PLACE, PLATE, POST, RAIL, SIGN, SIGNAL, SUPER, SWITCH, TABLE_LAMP, TIMER, TNT, TOGGLE, TORCH, TRAIN, TRAPDOOR, TURBO, WAGON, WATER } from './blocks';
 import { Builder } from './builder';
 import { BuildPanel } from './buildpanel';
 import { Circuit } from './circuit';
@@ -16,7 +17,7 @@ import { EYE, Player } from './player';
 import { keepStorage, setupPwa } from './pwa';
 import { convertRail, flipped, isSwitch, placeJunction, placeRail, watchRails } from './rails';
 import { canOpen, isOpen, plan, solidParts, toggle, watchShapes, type Placed } from './shapes';
-import { boom, chuff, clack, click, crackle, ding, lullaby, rumble, sound, thud, unlockSound, whistle, whoosh } from './sound';
+import { boom, cry, chuff, clack, click, crackle, ding, lullaby, rumble, sound, thud, unlockSound, whistle, whoosh } from './sound';
 import { SignEditor } from './signeditor';
 import { CharacterScreen } from './character';
 import { Cloud } from './cloud';
@@ -24,15 +25,18 @@ import { chunksOf, Party, PartyError, partyReady, pseudo, readParty } from './pa
 import { reflect, type Cell } from './pattern';
 import { PartyPanel } from './partypanel';
 import { RailNet } from './railnet';
+import { BEYOND, SKY } from './rules';
 import { loadPrefs, local, savePrefs, Store, toEdits, type Room, type SavedPlayer, type WorldRow } from './storage';
 import { CS, H, isKind, type Kind } from './terrain';
 import { Explosives } from './tnt';
 import { isCar, Trains, wrapAngle, type Ahead, type Car } from './trains';
 import { WorldView, type Eyes, type TimeOfDay } from './view';
 import { chunkKey, World, type Vec } from './world';
+import { setSky, SKIES, skyOf, type Sky } from './weather';
 import { WorldsMenu } from './worldsmenu';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const FISH = ANIMALS[3];
 const FIRST_SEED = 2107, REACH = 7;
 
 async function boot(): Promise<void> {
@@ -58,7 +62,7 @@ async function boot(): Promise<void> {
   let world = new World(current.seed, saved ? toEdits(saved.chunks) : undefined, current.kind);
   let hasGame = !!saved?.row.player;
   const player = new Player(world);
-  let playing = false, ready = false, waiting = '', target: { block: ReturnType<World['raycast']>; car: Car | null } = { block: null, car: null };
+  let playing = false, ready = false, waiting = '', target: { block: ReturnType<World['raycast']>; car: Car | null; beast?: Beast | null } = { block: null, car: null };
   const drill = new Drill(), builder: Builder = new Builder(world, () => hotbar.held);
   /** Changements du geste en cours, à refaire de l'autre côté du miroir. */
   let gesture: (Cell & { before: number })[] | null = null;
@@ -143,14 +147,22 @@ async function boot(): Promise<void> {
   /** Joueurs à pied, celui-ci et les autres. */
   const bodies = () => { const now = performance.now(); return [...(ride ? [] : [{ x: player.x, y: player.y, z: player.z, ground: !player.flying }]), ...[...party.mates.values()].filter(m => m.here && !m.car).map(m => { const p = m.pose(now); return { x: p.x, y: p.y, z: p.z, ground: !p.flying }; })]; };
   let asleep: { t: number; x: number; y: number; z: number; d: number } | null = null;
-  let fluid!: Fluid, circuit!: Circuit, tnt!: Explosives, trains!: Trains, railnet!: RailNet, shake = 0;
+  let fluid!: Fluid, circuit!: Circuit, tnt!: Explosives, trains!: Trains, railnet!: RailNet, animals!: Animals, shake = 0;
   /** Voiture dans laquelle le joueur est monté, et rotation de la voie que la vue doit encore suivre. */
   let ride: Car | null = null, rideYaw = 0, turnLeft = 0, puffAt = 0;
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const enter = (w: World) => {
     builder.attach(w); w.onEdit((e, before, origin) => { if (gesture && origin === 'local') gesture.push({ ...e, before }); });
     world = w; player.world = w; view.setWorld(w); watch(w); fluid = new Fluid(w); watchRails(w); watchShapes(w); watchObjects(w); watchMachines(w); ride = null; wiring = null; asleep = null;
-    w.onWrite(() => { hasEdit(); view.signs.refresh(); });
+    w.onWrite((_x, y, _z, _t, origin) => { hasEdit(); if (y === SKY && origin === 'remote') showSky(); else view.signs.refresh(); });
+    animals = new Animals(w, own => {
+      // Seul dans ce monde, tous les chiens et les chats suivent le joueur ; à plusieurs, chacun a les siens.
+      const who = current.room ? own || party.host?.id : 0;
+      if (!who || who === party.me) return { x: player.x, y: player.y, z: player.z, ground: player.grounded && !ride && !player.flying };
+      const m = party.mates.get(who), p = m?.here ? m.pose(performance.now()) : null;
+      return p && { x: p.x, y: p.y, z: p.z, ground: p.grounded && !p.flying && !m!.car };
+    });
+    animals.voice = b => cry(b.kind.word, Math.hypot(b.x - player.x, b.y - player.y, b.z - player.z));
     trains = new Trains(w, {
       lost: (at, kind) => { view.burst(at.x - 0.5, at.y, at.z - 0.5, BLOCKS[kind].color); thud('break'); },
       coupled: () => thud('place'), bump: v => { if (v > 4) thud('break'); },
@@ -162,7 +174,7 @@ async function boot(): Promise<void> {
     railnet = new RailNet(trains, { gone: (at, kind) => { view.burst(at.x - 0.5, at.y, at.z - 0.5, BLOCKS[kind].color); if (Math.hypot(at.x - player.x, at.y - player.y, at.z - player.z) < 20) thud('break'); } });
     tnt = new Explosives(w, (at, debris, id) => {
       const power = BOMBS[id].radius / BOMBS[TNT].radius, d = Math.hypot(at.x - player.x, at.y - player.y - 1, at.z - player.z);
-      view.blast(at.x, at.y, at.z, debris, power); boom(d, power); if (!playing) return;
+      view.blast(at.x, at.y, at.z, debris, power); boom(d, power); animals.scare(at, 14 * power); if (!playing) return;
       player.blast(at.x, at.y, at.z, 9 * power);
       if (!calm) shake = Math.max(shake, Math.min(1.6, (6 * power) / (d + 3)));
     });
@@ -181,6 +193,7 @@ async function boot(): Promise<void> {
   const settle = (o: Opened | null) => {
     enter(world); joining = '';
     if (o) { if (!o.row.room?.guest) trains.load(o.row.trains); world.loadSigns(o.row.signs); }
+    for (const b of document.querySelectorAll<HTMLButtonElement>('[data-sky]')) b.setAttribute('aria-pressed', String(b.dataset.sky === skyOf(world)));
     if (!current.room) party.leave();
     else { if (!party.ready(current.room)) reach(current.room); party.attach(world, railnet, tnt); }
     if (o?.row.player) { const { slot: _s, bar: _b, ...p } = o.row.player; Object.assign(player, { vx: 0, vy: 0, vz: 0 }, p); } else spawn();
@@ -199,7 +212,7 @@ async function boot(): Promise<void> {
 
   // ---- Actions ----
   const ray = new THREE.Raycaster();
-  type Aim = { block: ReturnType<World['raycast']>; car: Car | null };
+  type Aim = { block: ReturnType<World['raycast']>; car: Car | null; beast?: Beast | null };
   /** Eau en main, on peut viser une source pour la retirer. */
   const aim = (at: { x: number; y: number } | null, water = false, far = REACH): Aim => {
     const r = canvas.getBoundingClientRect();
@@ -213,6 +226,8 @@ async function boot(): Promise<void> {
     // En vue extérieure, le rayon part de la hauteur du personnage, pas des blocs situés entre lui et la caméra.
     else from = origin.addScaledVector(direction, Math.max(0, eye.sub(origin).dot(direction)));
     const block = world.raycast(from, dir, reach, water), car = trains.pick(from, dir, reach, ride);
+    const beast = animals.pick(from, dir, reach);
+    if (beast && (!block || beast.t < block.t) && (!car || beast.t < car.t)) return { block: null, car: null, beast: beast.beast };
     return car && (!block || car.t < block.t) ? { block: null, car: car.car } : { block, car: null };
   };
   /** Joueurs à bord d'une voiture, `me` compris, dans un ordre identique chez tout le monde. */
@@ -453,6 +468,36 @@ async function boot(): Promise<void> {
     for (let i = 0; i < Math.min(3, out.length); i++) { const b = out[Math.floor(Math.random() * out.length)]; view.burst(b.x, b.y, b.z, BLOCKS[b.id].color); }
     thud('break');
   };
+  // ---- Animaux ----
+  const mayKeep = (b: Beast) => !current.room || (!!b.note && party.mayWrite(b.note[0], b.note[1], b.note[2]));
+  /** Son maître est-il ce joueur ? Il est alors le seul à pouvoir le faire asseoir. */
+  const isMine = (b: Beast) => !!b.note && (!current.room || (b.own || party.host?.id) === party.me);
+  const beastUse = (b: Beast) => (b.kind.pet && isMine(b) ? (b.sit ? 'Viens' : 'Assis') : b.kind.fish ? '' : 'Caresser');
+  const onBeast = (b: Beast, kind: 'break' | 'place' | 'pick' | 'light') => {
+    const me = { x: player.x, y: player.y, z: player.z };
+    if (kind === 'pick') { hotbar.take(b.kind.id); return; }
+    spent = true; lastBeast = performance.now();
+    if (kind === 'break') {
+      if (!b.note) { animals.flee(b, me); animals.voice(b); return; }
+      if (!mayKeep(b)) return;
+      animals.remove(b); view.burst(b.x - 0.5, b.y, b.z - 0.5, BLOCKS[b.kind.id].color); thud('break');
+      toast(`${b.name || b.kind.the} est parti${b.name || !b.kind.the.startsWith('La') ? '' : 'e'}. Annuler le fait revenir.`.replace('le fait', b.kind.the.startsWith('La') ? 'la fait' : 'le fait'));
+      return;
+    }
+    if (b.kind.fish) return;
+    b.from = me; animals.pet(b);
+    if (b.kind.pet && isMine(b)) { const sit = !b.sit; animals.rest(b, sit); toast(`${b.name || b.kind.the} ${sit ? 't\'attend ici.' : 'te suit.'}`); }
+  };
+  const release = (id: number, p: Vec) => {
+    const kind = KINDS[ANIMALS.indexOf(id)], w = world;
+    spent = true;
+    if (current.room && !party.mayBuild) { party.mayRail(); return; }
+    if (animals.kept >= MOST_KEPT) { toast(`Il y a déjà ${MOST_KEPT} animaux dans ce monde. Retires-en un pour en poser un autre.`); return; }
+    const key = animals.add(kind, p, party.me);
+    thud('place'); cry(kind.word, 0);
+    if (kind.pet) writer.edit('', name => { if (world === w && name.trim()) animals.name(key, name); toast(`${name.trim() || kind.the} te suit. ${input.touch ? 'Touche-le' : 'Vise-le et appuie sur E'} pour lui dire de s'asseoir.`); }, true, `Nom de ton ${kind.word}`);
+  };
+  let lastBeast = 0;
   const act: Actions['act'] = (kind, at) => {
     if (!playing || asleep || writer.open) return;
     placeCamera(); if (kind !== 'pick') { view.avatar.swing(); swings++; }
@@ -465,7 +510,10 @@ async function boot(): Promise<void> {
     if (kind === 'light' && ride) { leave(); return; }
     if (builder.tool) { useTool(kind, at); return; }
     if (hotbar.held === DRILL && kind === 'break') { dig(); return; }
-    const held = hotbar.held, { block: hit, car } = aim(at, kind === 'break' && held === WATER);
+    const held = hotbar.held, { block: hit, car, beast } = aim(at, (kind === 'break' && held === WATER) || (kind === 'place' && held === FISH));
+    if (beast) { onBeast(beast, kind); return; }
+    // Le bouton gardé enfoncé après un animal ne doit pas entamer le sol derrière lui.
+    if (kind === 'break' && performance.now() - lastBeast < 450) { lastBeast = performance.now(); return; }
     if (car) {
       if (kind === 'break' && current.room && (driven(car) || !party.mayRail(car.own))) return;
       if (kind === 'break') { const p = trains.pose(car); trains.remove(car); view.burst(p.x - 0.5, p.y, p.z - 0.5, BLOCKS[car.kind].color); thud('break'); }
@@ -509,6 +557,12 @@ async function boot(): Promise<void> {
     }
     const x = hit.x + hit.nx, y = hit.y + hit.ny, z = hit.z + hit.nz;
     if (y >= H) { toast('Limite de hauteur atteinte.'); return; }
+    if (isAnimal(held)) {
+      const wet = held === FISH, p = wet && hit.id === WATER ? hit : { x, y, z };
+      if (wet !== (IS_WATER[world.get(p.x, p.y, p.z)] === 1)) { spent = true; toast(wet ? 'Un poisson se pose dans l\'eau.' : 'Pose-le sur la terre ferme.'); return; }
+      release(held, p);
+      return;
+    }
     if (isCar(held) && current.room && !party.mayRail()) { spent = true; return; }
     if (isCar(held)) {
       const on = IS_RAIL[hit.id] ? hit : IS_RAIL[world.get(x, y, z)] ? { x, y, z } : null;
@@ -645,6 +699,7 @@ async function boot(): Promise<void> {
     [SIGNAL]: () => 'Feu de signalisation : vert au repos, rouge quand sa commande est active.',
     [BELL]: () => `Sonnette : ${hand().replace('le', 'la')} pour sonner, ou relie-la à un bouton.`,
   });
+  ANIMALS.forEach((id, i) => { tips[id] = () => (KINDS[i].fish ? 'Pose le poisson dans l\'eau.' : KINDS[i].pet ? 'Pose-le, donne-lui un nom : il te suivra partout.' : `Pose-${i === 1 ? 'le' : 'la'} où tu veux, dans un enclos par exemple. ${input.touch ? 'Touche-' + (i === 1 ? 'le' : 'la') : 'Appuie sur E'} pour ${i === 1 ? 'le' : 'la'} caresser.`); });
   const lamp = (it: string) => () => (input.touch ? `Touche-${it} pour l'allumer ou l'éteindre.` : 'Clic droit ou E pour allumer et éteindre.');
   Object.assign(tips, {
     [TORCH]: lamp('la'), [TABLE_LAMP]: lamp('la'), [POST]: lamp('le'), [CAMPFIRE]: lamp('le'), [BRAZIER]: lamp('le'),
@@ -705,6 +760,15 @@ async function boot(): Promise<void> {
   const setTime = (t: TimeOfDay) => { prefs.time = t; view.setTime(t); times.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.time === t))); };
   times.forEach(b => b.addEventListener('click', () => { setTime(b.dataset.time as TimeOfDay); savePrefs(prefs); }));
   setTime(prefs.time);
+  // La météo appartient au monde : à plusieurs, tous les joueurs ont la même.
+  const skies = [...document.querySelectorAll<HTMLButtonElement>('[data-sky]')];
+  const showSky = () => { const s = skyOf(world); skies.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.sky === s))); };
+  skies.forEach(b => b.addEventListener('click', () => {
+    const s = b.dataset.sky as Sky;
+    if (!SKIES.includes(s) || (current.room && !party.mayWrite(0, SKY, 0))) return;
+    setSky(world, s); showSky();
+  }));
+  showSky();
   const snd = $<HTMLInputElement>('sound');
   snd.checked = sound.on = prefs.sound;
   snd.addEventListener('change', () => { prefs.sound = sound.on = snd.checked; savePrefs(prefs); });
@@ -742,7 +806,7 @@ async function boot(): Promise<void> {
       hasGame = true; await save();
       const name = pseudo.get();
       try {
-        const room = await Party.create({ name, look: character.current, world: current.name, seed: current.seed, kind: current.kind, trains: trains.save(), signs: world.saveSigns(), chunks: [...world.edits].map(([k, m]) => [`${Math.floor(k / 65536) - 32768},${(k % 65536) - 32768}`, [...m].flat()]) });
+        const room = await Party.create({ name, look: character.current, world: current.name, seed: current.seed, kind: current.kind, trains: trains.save(), signs: world.saveSigns().map(s => (s[1] >= BEYOND ? [s[0], s[1], 0, s[3]] : s)), chunks: [...world.edits].map(([k, m]) => [`${Math.floor(k / 65536) - 32768},${(k % 65536) - 32768}`, [...m].flat()]) });
         room.host = name; current.room = room; await store.link(current.id, room);
         reach(room); party.attach(world, railnet, tnt);
         return null;
@@ -827,6 +891,7 @@ async function boot(): Promise<void> {
     party.place = [player.x, player.y, player.z, player.yaw, player.pitch, (player.grounded || ride ? 1 : 0) | (player.flying ? 2 : 0) | (playing ? 0 : 4), hotbar.held, swings, ride?.id ?? 0];
     // À plusieurs, le monde continue pendant que ce joueur regarde le menu ou la carte.
     const idle = ready && !!current.room && (!playing || map.open || character.open);
+    if (ready && !map.open && !character.open && (playing || current.room)) animals.update(dt, player);
     if (idle) { trains.update(dt, null, 0, false); if (ride && trains.has(ride)) followRide(dt); if (party.mayBuild) fluid.update(dt); tnt.update(dt); if (party.on) { circuit.update(dt); builder.update(6, built); } }
     // L'écran « Mon personnage » cache tout le monde : inutile de le dessiner derrière.
     if (ready && character.open) return;
@@ -881,7 +946,7 @@ async function boot(): Promise<void> {
     view.showRange(bomb ? { x: bomb.x + 0.5, y: bomb.y + 0.5, z: bomb.z + 0.5, id: bomb.id } : lit);
     view.cables.update(playing && hotbar.held === CABLE, world, circuit, wiring, player);
     view.trains.sync(trains); view.showCharges(tnt.charges);
-    const use = ride ? 'Descendre' : tooled ? (builder.complete && !builder.direct && !builder.tooBig ? (builder.tool === 'copier' ? 'Copier' : 'Valider') : '') : target.car ? 'Monter à bord' : hotbar.held === CABLE && target.block ? wireOf(target.block.id) : bomb ? 'Allumer' : target.block ? (isBridge(target.block.id) ? (isDown(world.get(...at3(anchor(world, target.block)))) ? 'Relever' : 'Abaisser') : useOf(target.block.id)) : '';
+    const use = ride ? 'Descendre' : tooled ? (builder.complete && !builder.direct && !builder.tooBig ? (builder.tool === 'copier' ? 'Copier' : 'Valider') : '') : target.beast ? beastUse(target.beast) : target.car ? 'Monter à bord' : hotbar.held === CABLE && target.block ? wireOf(target.block.id) : bomb ? 'Allumer' : target.block ? (isBridge(target.block.id) ? (isDown(world.get(...at3(anchor(world, target.block)))) ? 'Relever' : 'Abaisser') : useOf(target.block.id)) : '';
     const info = bomb && !ride ? `${BLOCKS[bomb.id].name} : cratère de ${craterWidth(bomb.id)} blocs` : slice && !use ? WAYS[slice.way] : use === 'Nommer' && target.block ? placeName(world.signs.get(`${target.block.x},${target.block.y},${target.block.z}`)?.[3]) + (input.touch ? '' : ' (E : renommer)') : '';
     if (use + info !== useShown) {
       useShown = use + info; $('b-fire').textContent = use;
@@ -893,11 +958,12 @@ async function boot(): Promise<void> {
     document.body.classList.toggle('flying', player.flying);
     view.animate(playing ? dt : 0, asleep ? { ...shown(), yaw: 0, pitch: 0, vx: 0, vy: 0, vz: 0, grounded: true, flying: false } : shown(), !!ride || !!asleep, asleep);
     view.mates.update(dt, party.mates, world, view.camera.position);
+    view.animals.update(playing || current.room ? dt : 0, animals, view.camera.position, now / 1000);
     view.signs.update(dt, world, player.x, player.y, player.z);
     const eye = view.camera.position;
-    view.render(dt, playing && player.submerged(eye.y, eye.x, eye.z));
+    view.render(dt, playing && player.submerged(eye.y, eye.x, eye.z), playing || !!current.room || !hasGame);
   };
   requestAnimationFrame(frame);
-  Object.assign(window, { cubaterre: { hotbar, builder, tools, map, board, party, panel, get fluid() { return fluid; }, get circuit() { return circuit; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0, kind = RAIL) => placeRail(world, x, y, z, yaw, kind), player, view, input, writer, setTime, get asleep() { return asleep; }, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
+  Object.assign(window, { cubaterre: { hotbar, builder, tools, map, board, party, panel, get fluid() { return fluid; }, get animals() { return animals; }, get circuit() { return circuit; }, get tnt() { return tnt; }, get trains() { return trains; }, get ride() { return ride; }, rail: (x: number, y: number, z: number, yaw = 0, kind = RAIL) => placeRail(world, x, y, z, yaw, kind), player, view, input, writer, setTime, get asleep() { return asleep; }, get world() { return world; }, get ready() { return ready; }, get current() { return current; }, store, cloud, save } });
 }
 void boot();

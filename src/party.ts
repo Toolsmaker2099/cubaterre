@@ -1,6 +1,6 @@
 import type { Pose } from './avatar';
 import type { RailNet } from './railnet';
-import { cleanName, LIT, MAX_EDITS, MAX_LIT, mayBlast, mayChange, mayWrite, ownerAfter, PROTOCOL, type NewParty, type Person, type Place, type Sign, type ToClient, type ToServer, type Why } from './rules';
+import { BEYOND, cleanName, LIT, MAX_EDITS, MAX_LIT, mayBlast, mayChange, mayWrite, ownerAfter, PROTOCOL, type NewParty, type Person, type Place, type Sign, type ToClient, type ToServer, type Why } from './rules';
 import { local, type Room, type SavedChunk } from './storage';
 import { CS, idx } from './terrain';
 import type { Explosives } from './tnt';
@@ -165,7 +165,7 @@ export class Party {
   dress(): void { this.send({ t: 'look', ...this.hooks.me() }); }
 
   // ---- Droits ----
-  private owner(x: number, y: number, z: number): number { return this.owners.get(chunkKey(x >> 4, z >> 4))?.get(idx(mod(x), y, mod(z))) ?? 0; }
+  private owner(x: number, y: number, z: number): number { return y >= BEYOND ? z : this.owners.get(chunkKey(x >> 4, z >> 4))?.get(idx(mod(x), y, mod(z))) ?? 0; }
   private own(x: number, y: number, z: number, owner: number): void {
     const k = chunkKey(x >> 4, z >> 4);
     let m = this.owners.get(k);

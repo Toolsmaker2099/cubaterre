@@ -116,3 +116,45 @@ export function rumble(distance: number): void {
   g.gain.setValueAtTime(0.22 / (1 + distance / 6), t); g.gain.exponentialRampToValueAtTime(0.001, t + len);
   o.connect(f).connect(g).connect(ctx.destination); o.start(t); o.stop(t + len);
 }
+/** Cris des animaux, tout doux. */
+export function cry(word: string, distance: number): void {
+  if (!sound.on || !ctx || ctx.state !== 'running' || distance > 26) return;
+  const at = ctx.currentTime, vol = 1 / (1 + distance / 5), pitch = 0.92 + Math.random() * 0.16;
+  /** Une note : départ, durée, hauteurs successives, force, filtre. */
+  const note = (t: number, len: number, hz: number[], v: number, filter: number, type: OscillatorType = 'sawtooth', shake = 0) => {
+    const o = ctx!.createOscillator(), f = ctx!.createBiquadFilter(), g = ctx!.createGain();
+    o.type = type; f.type = 'lowpass'; f.frequency.value = filter; f.Q.value = 2;
+    o.frequency.setValueAtTime(hz[0] * pitch, at + t); hz.slice(1).forEach((h, i) => o.frequency.linearRampToValueAtTime(h * pitch, at + t + (len * (i + 1)) / (hz.length - 1)));
+    g.gain.setValueAtTime(0.0001, at); g.gain.setValueAtTime(0.0001, at + t); g.gain.linearRampToValueAtTime(v * vol, at + t + len * 0.2); g.gain.linearRampToValueAtTime(v * vol * 0.8, at + t + len * 0.7); g.gain.linearRampToValueAtTime(0.0001, at + t + len);
+    o.connect(f).connect(g).connect(ctx!.destination); o.start(at + t); o.stop(at + t + len + 0.02);
+    if (shake) { const l = ctx!.createOscillator(), d = ctx!.createGain(); l.frequency.value = shake; d.gain.value = hz[0] * 0.07; l.connect(d).connect(o.frequency); l.start(at + t); l.stop(at + t + len); }
+  };
+  if (word === 'vache') note(0, 1.1, [105, 150, 140, 98], 0.2, 480);
+  else if (word === 'mouton') note(0, 0.65, [330, 350, 300], 0.11, 1500, 'sawtooth', 11);
+  else if (word === 'poule') for (const [t, h] of [[0, 620], [0.16, 600], [0.34, 880]]) note(t, 0.1, [h, h * 1.25, h * 0.8], 0.06, 2200, 'square');
+  else if (word === 'chien') for (const t of [0, 0.24]) note(t, 0.13, [300, 420, 170], 0.17, 1100);
+  else if (word === 'chat') note(0, 0.6, [520, 820, 760, 480], 0.08, 1900);
+  else note(0, 0.09, [320, 760], 0.09, 1400, 'sine');
+}
+let drizzle: GainNode | null = null;
+/** Bruit continu de la pluie, de 0 (rien) à 1. */
+export function rain(volume: number): void {
+  const v = sound.on ? volume * 0.1 : 0;
+  if (!ctx || ctx.state !== 'running' || (!drizzle && !v)) return;
+  if (!drizzle) {
+    const b = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), d = b.getChannelData(0), s = ctx.createBufferSource(), f = ctx.createBiquadFilter();
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (Math.random() < 0.02 ? 1.6 : 0.7);
+    drizzle = ctx.createGain(); drizzle.gain.value = 0; s.buffer = b; s.loop = true; f.type = 'bandpass'; f.frequency.value = 2600; f.Q.value = 0.4;
+    s.connect(f).connect(drizzle).connect(ctx.destination); s.start();
+  }
+  drizzle.gain.setTargetAtTime(v, ctx.currentTime, 0.4);
+}
+/** Tonnerre : il arrive après l'éclair, et roule. */
+export function thunder(distance: number): void {
+  if (!sound.on || !ctx || ctx.state !== 'running') return;
+  const t = ctx.currentTime + distance / 60, len = 2.6, b = ctx.createBuffer(1, ctx.sampleRate * len, ctx.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) { const q = i / d.length; d[i] = (Math.random() * 2 - 1) * Math.exp(-3.2 * q) * (0.55 + 0.45 * Math.sin(q * 31 + Math.sin(q * 17) * 3)) * Math.min(1, q * 30); }
+  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  s.buffer = b; f.type = 'lowpass'; f.frequency.setValueAtTime(700, t); f.frequency.exponentialRampToValueAtTime(90, t + len); g.gain.value = 0.55 / (1 + distance / 70);
+  s.connect(f).connect(g).connect(ctx.destination); s.start(t);
+}

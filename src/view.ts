@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Avatar, type Pose } from './avatar';
-import { AIR, BLOCKS, BOMBS, CABLE, DRILL, GLOWS, IS_RAIL, IS_SHAPED, TINTS, type Pass } from './blocks';
+import { AnimalView, animalModel } from './animalview';
+import { AIR, BLOCKS, BOMBS, CABLE, DRILL, GLOWS, IS_RAIL, IS_SHAPED, isAnimal, TINTS, type Pass } from './blocks';
 import { lampAt, meshChunk, UV } from './mesher';
 import { isSign } from './objects';
 import { aimParts, isFlat, itemParts, type Part } from './shapes';
@@ -15,11 +16,14 @@ import { carModel, TrainView } from './trainview';
 import { isCar } from './trains';
 import { MateView } from './mateview';
 import { SignView } from './signview';
+import { rain, thunder } from './sound';
+import { Weather } from './weather';
 import type { Charge } from './tnt';
 import { chunkKey, mod, toChunk, type World } from './world';
 
 export type TimeOfDay = 'jour' | 'soir' | 'nuit';
 const C = (h: number) => { const c = new THREE.Color(); c.setHex(h, THREE.LinearSRGBColorSpace); return c; };
+const GREY = C(0x9aa6b2);
 const TIMES: Record<TimeOfDay, { zenith: THREE.Color; horizon: THREE.Color; light: THREE.Color; sun: THREE.Vector3; disc: THREE.Color; cloud: THREE.Color; stars: number }> = {
   jour: { zenith: C(0x3f8fd8), horizon: C(0xc4e6f2), light: C(0xfffaf0), sun: new THREE.Vector3(0.5, 0.72, 0.36), disc: C(0xfff6d0), cloud: C(0xffffff), stars: 0 },
   soir: { zenith: C(0x4a4f9c), horizon: C(0xffb27a), light: C(0xf0b48c), sun: new THREE.Vector3(0.93, 0.16, 0.32), disc: C(0xffe0a0), cloud: C(0xffc9b0), stars: 0.15 },
@@ -156,6 +160,10 @@ export class WorldView {
   readonly mates: MateView;
   readonly cables: CableView;
   readonly ghost: Ghost;
+  readonly animals: AnimalView;
+  readonly weather: Weather;
+  /** Lumière du ciel en ce moment : l'heure, moins les nuages. */
+  private sun = new THREE.Color();
   world!: World;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -179,6 +187,9 @@ export class WorldView {
     this.cables = new CableView(this.scene);
     this.signs = new SignView(this.scene, (x, y, z) => this.lightAt(x, y, z));
     this.mates = new MateView(this.scene, { light: (x, y, z) => this.lightAt(x, y, z), hand: id => this.hand(id), shows: (cx, cz) => this.shows(cx, cz) });
+    this.animals = new AnimalView(this.scene, { uFog: this.shared.uFog, uFogRange: this.shared.uFogRange }, (x, y, z) => this.lightAt(x, y, z), (x, y, z) => this.heart(x, y, z));
+    const touch = matchMedia('(pointer: coarse)').matches;
+    this.weather = new Weather(this.scene, { thunder, rain }, touch ? 480 : 850, matchMedia('(prefers-reduced-motion: reduce)').matches);
     this.scene.add(this.avatar.root, this.avatar.shadow);
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(400, 24, 16), new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3, side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: this.shared, fragmentShader: SKY_FRAG,
@@ -204,7 +215,7 @@ export class WorldView {
 
   setWorld(w: World): void {
     for (const k of [...this.views.keys()]) this.drop(k);
-    this.urgent.clear(); this.trains.clear(); this.signs.clear();
+    this.urgent.clear(); this.trains.clear(); this.signs.clear(); this.animals.clear();
     this.world = w; this.idle = false;
     w.onEdit((e, before) => {
       if (isSign(e.id) || isSign(before)) this.signs.refresh();
@@ -219,10 +230,17 @@ export class WorldView {
     });
   }
   setTime(t: TimeOfDay): void {
-    const d = TIMES[t], s = this.shared; this.time = t;
-    s.uZenith.value.copy(d.zenith); s.uFog.value.copy(d.horizon); s.uLight.value.copy(d.light);
-    s.uSun.value.copy(d.sun); s.uDisc.value.copy(d.disc); s.uCloud.value.copy(d.cloud); s.uStars.value = d.stars;
+    this.time = t; this.tint();
   }
+  /** Couleurs du ciel : celles de l'heure, grisées par les nuages et éclairées par la foudre. */
+  private tint(clear = false): void {
+    const d = TIMES[this.time], s = this.shared, g = clear ? 0 : this.weather.grey, f = clear ? 0 : this.weather.flash * 0.55, cloud = GREY.clone().multiply(d.light), lit = C(0xd8dcff);
+    this.sun.copy(d.light).multiplyScalar(1 - 0.34 * g).lerp(lit, f * 0.7);
+    this.horizon.copy(d.horizon).lerp(cloud, g * 0.85).lerp(lit, f * 0.5);
+    s.uZenith.value.copy(d.zenith).lerp(cloud.multiplyScalar(0.78), Math.min(0.96, g * 1.25)).lerp(lit, f * 0.4); s.uFog.value.copy(this.horizon); s.uLight.value.copy(this.sun);
+    s.uSun.value.copy(d.sun); s.uDisc.value.copy(d.disc).lerp(s.uZenith.value, Math.min(1, g * 1.5)); s.uCloud.value.copy(d.cloud).lerp(cloud, g); s.uStars.value = d.stars * (1 - g);
+  }
+  private horizon = new THREE.Color();
   setRadius(r: number): void {
     if (r === this.radius) return;
     this.radius = r; this.ring = []; this.idle = false; this.at = '';
@@ -351,7 +369,7 @@ export class WorldView {
     for (let i = 0; i < 12; i++) {
       const k = this.bits.next = (this.bits.next + 1) % p.length;
       p[k] = { x: x + 0.15 + Math.random() * 0.7, y: y + 0.15 + Math.random() * 0.7, z: z + 0.15 + Math.random() * 0.7, vx: (Math.random() - 0.5) * 3, vy: 1.5 + Math.random() * 2.5, vz: (Math.random() - 0.5) * 3, life: 0.55, size: 1 };
-      m.setColorAt(k, C(color).multiply(TIMES[this.time].light).multiplyScalar(0.8 + Math.random() * 0.25));
+      m.setColorAt(k, C(color).multiply(this.sun).multiplyScalar(0.8 + Math.random() * 0.25));
     }
     m.instanceColor!.needsUpdate = true;
   }
@@ -360,15 +378,24 @@ export class WorldView {
   puff(x: number, y: number, z: number): void {
     const { m, p } = this.bits, k = this.bits.next = (this.bits.next + 1) % p.length;
     p[k] = { x, y, z, vx: (Math.random() - 0.5) * 0.5, vy: 1.4 + Math.random() * 0.5, vz: (Math.random() - 0.5) * 0.5, life: 0.9, size: 1.3 + Math.random() * 1.2, g: 0.6 };
-    m.setColorAt(k, C([0xf2f0ea, 0xdad8d6][Math.floor(Math.random() * 2)]).multiply(TIMES[this.time].light));
+    m.setColorAt(k, C([0xf2f0ea, 0xdad8d6][Math.floor(Math.random() * 2)]).multiply(this.sun));
     m.instanceColor!.needsUpdate = true;
   }
 
+  /** Petit cœur qui monte au-dessus d'un animal caressé. */
+  private heart(x: number, y: number, z: number): void {
+    const { m, p } = this.bits, a = this.camera.rotation.y, rx = Math.cos(a), rz = -Math.sin(a), ox = (Math.random() - 0.5) * 0.5, c = C([0xff5a72, 0xff8098][Math.floor(Math.random() * 2)]);
+    for (const [u, v] of [[-1, 1], [1, 1], [-1, 0], [0, 0], [1, 0], [0, -1]]) {
+      const k = this.bits.next = (this.bits.next + 1) % p.length, o = (ox + u * 0.055);
+      p[k] = { x: x + rx * o, y: y + 0.1 + v * 0.055, z: z + rz * o, vx: 0, vy: 0.55, vz: 0, life: 0.9, size: 0.42, g: 0 }; m.setColorAt(k, c);
+    }
+    m.instanceColor!.needsUpdate = true;
+  }
   /** Fumée d'un feu ou d'un conduit : elle monte lentement et se disperse. */
   smoke(x: number, y: number, z: number): void {
     const { m, p } = this.bits, k = this.bits.next = (this.bits.next + 1) % p.length;
     p[k] = { x: x + (Math.random() - 0.5) * 0.3, y, z: z + (Math.random() - 0.5) * 0.3, vx: 0.15 + (Math.random() - 0.5) * 0.25, vy: 0.75 + Math.random() * 0.35, vz: (Math.random() - 0.5) * 0.25, life: 1.8 + Math.random(), size: 0.7 + Math.random() * 0.8, g: -0.05 };
-    m.setColorAt(k, C([0x8b888c, 0xa9a6a8, 0x767379][Math.floor(Math.random() * 3)]).multiply(TIMES[this.time].light.clone().lerp(C(0xffd9b0), 0.35)));
+    m.setColorAt(k, C([0x8b888c, 0xa9a6a8, 0x767379][Math.floor(Math.random() * 3)]).multiply(this.sun.clone().lerp(C(0xffd9b0), 0.35)));
     m.instanceColor!.needsUpdate = true;
   }
 
@@ -377,8 +404,8 @@ export class WorldView {
   private hand(id: number): [THREE.BufferGeometry, THREE.Material | null] {
     if (!BLOCKS[id]) id = AIR;
     let g = this.handGeo.get(id);
-    if (!g) this.handGeo.set(id, (g = isCar(id) ? carModel(id) : id === AIR ? new THREE.BufferGeometry() : id === DRILL ? drillModel() : id === CABLE ? cableModel() : IS_RAIL[id] ? blockGeometry(id, 0.3).scale(1, 0.12, 1) : blockGeometry(id, 0.24)));
-    return [g, isCar(id) || id === DRILL || id === CABLE ? null : BLOCKS[id].pass === 'glass' ? this.mats.glass : this.mats.cutout];
+    if (!g) this.handGeo.set(id, (g = isCar(id) ? carModel(id) : isAnimal(id) ? animalModel(id) : id === AIR ? new THREE.BufferGeometry() : id === DRILL ? drillModel() : id === CABLE ? cableModel() : IS_RAIL[id] ? blockGeometry(id, 0.3).scale(1, 0.12, 1) : blockGeometry(id, 0.24)));
+    return [g, isCar(id) || isAnimal(id) || id === DRILL || id === CABLE ? null : BLOCKS[id].pass === 'glass' ? this.mats.glass : this.mats.cutout];
   }
   /**
    * Place la caméra : dans les yeux du personnage, derrière lui ou devant lui.
@@ -410,7 +437,7 @@ export class WorldView {
   }
   /** Lumière reçue par un personnage ou un train à cet endroit. */
   private lightAt(px: number, py: number, pz: number): THREE.Color {
-    const x = Math.floor(px), z = Math.floor(pz), l = TIMES[this.time].light, c = this.world.chunks.get(chunkKey(x >> 4, z >> 4));
+    const x = Math.floor(px), z = Math.floor(pz), l = this.sun, c = this.world.chunks.get(chunkKey(x >> 4, z >> 4));
     let sky = 1, lamp = 0, tint = 0;
     if (c) { const top = c.top[mod(x) + mod(z) * CS]; if (py < top) sky = Math.max(0.2, 0.6 - (top - py + 1) * 0.022); }
     for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) this.world.chunks.get(chunkKey((x >> 4) + i, (z >> 4) + j))?.lamps.forEach(q => { const v = lampAt((q[0] - px) ** 2 + (q[1] - py) ** 2 + (q[2] - pz) ** 2, q[4]); if (v > lamp) { lamp = v; tint = q[3]; } });
@@ -435,7 +462,7 @@ export class WorldView {
       const a = Math.random() * 6.283, u = Math.random() * 2 - 1, s = Math.sqrt(1 - u * u), v = kind === 'fire' ? 9 : kind === 'smoke' ? 4 : 11;
       p[k] = { x, y, z, vx: Math.cos(a) * s * v * wide, vy: u * v * wide + (kind === 'fire' ? 4 : 7), vz: Math.sin(a) * s * v * wide, life: 0.35 * wide + Math.random() * (kind === 'fire' ? 0.25 : 0.7), size: kind === 'bit' ? 1.6 * wide : (5 + Math.random() * 5) * power };
       const c = kind === 'fire' ? C([0xfff2b0, 0xffb347, 0xff7a3d][q % 3]) : kind === 'smoke' ? C([0x6d6a72, 0x9a969c][q % 2]) : C(debris.length ? debris[Math.floor(Math.random() * debris.length)] : 0x777777);
-      m.setColorAt(k, kind === 'fire' ? c : c.multiply(TIMES[this.time].light));
+      m.setColorAt(k, kind === 'fire' ? c : c.multiply(this.sun));
     }
     m.instanceColor!.needsUpdate = true;
   }
@@ -460,7 +487,7 @@ export class WorldView {
   private before: TimeOfDay = 'jour';
   /** La carte est toujours en plein jour, pour rester lisible. */
   mapMode(on: boolean): void {
-    if (on) { this.before = this.time; this.setTime('jour'); this.outline.visible = this.range.visible = false; this.avatar.root.visible = true; this.avatar.shadow.visible = false; this.mates.hide(); this.ghost.hide(); }
+    if (on) { this.before = this.time; this.setTime('jour'); this.outline.visible = this.range.visible = false; this.avatar.root.visible = true; this.avatar.shadow.visible = false; this.mates.hide(); this.ghost.hide(); this.animals.hide(); this.weather.hide(); this.tint(true); }
     else { this.setTime(this.before); this.views.forEach(v => v.meshes.forEach(m => { m.visible = true; })); }
     this.sky.visible = this.bits.m.visible = !on;
     this.scene.background = on ? TIMES.jour.horizon : null;
@@ -475,12 +502,13 @@ export class WorldView {
     this.renderer.render(this.scene, camera);
   }
 
-  render(dt: number, underwater: boolean): void {
-    const s = this.shared, d = TIMES[this.time], R = this.radius * CS;
+  render(dt: number, underwater: boolean, move = true): void {
+    this.weather.update(dt, this.world, this.camera.position, TIMES[this.time].light, move); this.tint();
+    const s = this.shared, R = this.radius * CS;
     s.uTime.value = (s.uTime.value + dt) % 3600;
     s.uPlain.value = underwater ? 1 : 0;
-    if (underwater) { s.uFog.value.setRGB(0.1, 0.4, 0.56).multiply(d.light); s.uFogRange.value.set(1, 22); }
-    else { s.uFog.value.copy(d.horizon); s.uFogRange.value.set(R * 0.55, R * 0.98); }
+    if (underwater) { s.uFog.value.setRGB(0.1, 0.4, 0.56).multiply(this.sun); s.uFogRange.value.set(1, 22); }
+    else { const g = this.weather.grey; s.uFogRange.value.set(R * (0.55 - 0.2 * g), R * 0.98); }
     const { m, p } = this.bits, mt = new THREE.Matrix4();
     p.forEach((b, i) => {
       if (b.life <= 0) return;
