@@ -107,10 +107,11 @@ button { cursor: pointer; border: 0; touch-action: manipulation; }
 #bar #b-lib[aria-expanded=true] { background: var(--sun); color: #2b1206; }
 #lib { position: absolute; left: 50%; translate: -50%; bottom: calc(92px + var(--b)); width: min(700px, 100vw - 24px); height: min(430px, 100vh - 120px); padding: 12px; border-radius: 22px; background: var(--paper); color: var(--ink); pointer-events: auto; display: flex; flex-direction: column; gap: 10px; }
 #lib-top { display: flex; gap: 6px; align-items: center; }
-#lib-tabs, #lib-families { display: flex; border-radius: 12px; background: #dfeaf0; padding: 3px; }
+/* Les noms passent à la ligne plutôt que de se chevaucher. */
+#lib-tabs, #lib-families { display: flex; flex-wrap: wrap; border-radius: 12px; background: #dfeaf0; padding: 3px; }
 #lib-tabs { flex: 1; }
-#lib-tabs button { flex: 1 1 auto; min-height: 44px; padding: 0 6px; border-radius: 10px; background: none; font-size: 15px; font-weight: 800; }
-#lib-families button { flex: 1 1 auto; min-height: 44px; padding: 0 6px; white-space: nowrap; border-radius: 10px; background: none; }
+#lib-tabs button { flex: 1 1 auto; min-width: max-content; min-height: 44px; padding: 0 6px; border-radius: 10px; background: none; font-size: 15px; font-weight: 800; white-space: nowrap; }
+#lib-families button { flex: 1 1 auto; min-width: max-content; min-height: 44px; padding: 0 6px; white-space: nowrap; border-radius: 10px; background: none; }
 #lib-tabs button[aria-pressed=true], #lib-families button[aria-pressed=true] { background: var(--ink); color: var(--paper); }
 #lib-close { flex: none; width: 44px; height: 44px; border-radius: 12px; background: none; display: grid; place-items: center; }
 #lib-grid { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); align-content: start; gap: 8px; padding: 4px; }
@@ -119,7 +120,8 @@ button { cursor: pointer; border: 0; touch-action: manipulation; }
 #lib-grid button[aria-pressed=true] { background: #fff; box-shadow: 0 0 0 3px var(--sun); }
 .library .pad, .library #cross, .library #hint, .library #label, .library #b-view, .library #b-pause, .library #ways { display: none; }
 .touch #lib { bottom: calc(10px + var(--b)); top: calc(72px + var(--t)); height: auto; max-height: 545px; }
-@media (max-width: 660px) { .touch #lib { top: calc(126px + var(--t)); } #lib-tabs button { font-size: 14px; padding: 0 3px; } #lib-families button { font-size: 14px; padding: 0 4px; } }
+@media (max-width: 660px) { .touch #lib { top: calc(126px + var(--t)); } #lib-tabs button { font-size: 14px; padding: 0 4px; } #lib-families button { font-size: 14px; padding: 0 4px; } }
+@media (max-width: 470px) { #lib-top { align-items: flex-start; } #lib-tabs button { flex-basis: 25%; min-height: 40px; } }
 
 /* Outils « Construire » : panneau de choix, puis barre de l'outil sous la barre de blocs. */
 #steps #b-build { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 15px; font-weight: 800; }
