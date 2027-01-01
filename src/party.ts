@@ -37,6 +37,7 @@ export class Mate {
   get here(): boolean { return this.path.length > 0; }
   get held(): number { return this.path.at(-1)?.p[6] ?? 0; }
   get swings(): number { return this.path.at(-1)?.p[7] ?? 0; }
+  get sat(): boolean { return ((this.path.at(-1)?.p[5] ?? 0) & 8) > 0; }
   get paused(): boolean { return ((this.path.at(-1)?.p[5] ?? 0) & 4) > 0; }
   move(p: Place, now: number): void {
     const last = this.path.at(-1);
@@ -183,6 +184,17 @@ export class Party {
     if (this.on && m && mayWrite(m, m.id, this.owner(x, y, z))) return true;
     this.refuse(!this.on || !m ? 'Connexion perdue : tu ne peux pas écrire pour le moment.' : !m.build ? this.askHost('de construire') : `Ce texte est à ${this.nameOf(this.owner(x, y, z))}.`);
     return false;
+  }
+  /**
+   * Ce qui pousse : un seul appareil s'en occupe, sinon tout irait plus vite à plusieurs. Un légume n'est qu'un changement d'état,
+   * permis à tous ; un arbre pose des blocs, donc c'est celui qui l'a planté, ou l'hôte.
+   */
+  tends(x: number, y: number, z: number, tree: boolean, me: { x: number; z: number }): boolean {
+    if (!this.on || !this.mine) return false;
+    const near = (p: { x: number; z: number }) => Math.hypot(p.x - x, p.z - z) < 90, now = performance.now();
+    const here = [...(near(me) ? [this.id] : []), ...[...this.mates].filter(([, m]) => m.here && near(m.pose(now))).map(([id]) => id)];
+    const own = this.owner(x, y, z), who = tree ? here.find(id => id === own && this.people.some(p => p.id === id && (p.host || p.build))) ?? here.find(id => id === this.host?.id) : Math.min(...here);
+    return who === this.id;
   }
   mayBlast(): boolean {
     const m = this.mine;

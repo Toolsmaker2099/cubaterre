@@ -39,7 +39,9 @@ export class Weather {
   /** Couverture du ciel, de 0 (bleu) à 1, et lueur d'un éclair. */
   grey = 0; flash = 0;
   now: Sky = 'soleil';
-  private wet = 0; private white = 0;
+  /** Force de la pluie ici, de 0 à 1. */
+  wet = 0;
+  private white = 0;
   private drops: Drop[] = [];
   private mesh: THREE.InstancedMesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>;
   private bolt = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0xf4f0ff, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
