@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Avatar } from './avatar';
+import { isSeat, seatOf } from './home';
 import { readLook } from './look';
 import type { Mate } from './party';
 import type { World } from './world';
@@ -29,7 +30,9 @@ export class MateView {
         s.tag.renderOrder = 20; s.tag.center.set(0.5, 0);
         this.scene.add(s.avatar.root, s.avatar.shadow, s.tag); this.shown.set(id, s);
       }
-      const p = m.pose(now), near = this.on.shows(Math.floor(p.x) >> 4, Math.floor(p.z) >> 4), look = JSON.stringify(m.person.look);
+      const p = m.pose(now), on = m.sat ? w.get(Math.floor(p.x), Math.floor(p.y + 0.3), Math.floor(p.z)) : 0;
+      if (isSeat(on)) p.seat = seatOf(on).yaw;
+      const near = this.on.shows(Math.floor(p.x) >> 4, Math.floor(p.z) >> 4), look = JSON.stringify(m.person.look);
       if (look !== s.look) { s.look = look; s.avatar.dress(readLook(m.person.look)); }
       if (m.held !== s.held) { s.held = m.held; const [g, mat] = this.on.hand(m.held); s.avatar.hold(g, mat); }
       if (m.swings !== s.swings) { s.swings = m.swings; s.avatar.swing(); }

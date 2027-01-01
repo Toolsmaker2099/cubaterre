@@ -20,7 +20,7 @@ export function boxes(list: Box[]): THREE.BufferGeometry {
   return g;
 }
 
-export interface Pose { x: number; y: number; z: number; yaw: number; pitch: number; vx: number; vy: number; vz: number; grounded: boolean; flying: boolean }
+export interface Pose { x: number; y: number; z: number; yaw: number; pitch: number; vx: number; vy: number; vz: number; grounded: boolean; flying: boolean; /** Assis : lacet du siège. */ seat?: number }
 
 /** Le personnage, habillé selon une apparence (`look.ts`). Il regarde vers -z. */
 export class Avatar {
@@ -89,6 +89,12 @@ export class Avatar {
     this.armL.rotation.set(-w * 0.9 + idle - this.fly * 0.3, 0, -0.06 - idle - this.fly * 0.7 - this.air * 0.9);
     const hit = Math.sin(this.swingT * Math.PI);
     this.armR.rotation.set(0.42 + w * 0.6 - idle + hit * 1.25, 0, 0.05 + idle + this.air * 0.3);
+    if (p.seat !== undefined) {
+      // Le corps reste dans l'axe du siège, jambes devant ; seule la tête suit le regard.
+      const look = Math.atan2(Math.sin(p.yaw - p.seat), Math.cos(p.yaw - p.seat));
+      this.body.rotation.y = p.seat; this.head.rotation.y = Math.max(-1.3, Math.min(1.3, look));
+      this.legL.rotation.x = 1.5; this.legR.rotation.x = 1.42; this.armL.rotation.set(0.55 + idle, 0, -0.04);
+    }
     this.tail.rotation.x = -0.15 - Math.min(1.2, speed * 0.14) - Math.max(0, -p.vy * 0.05) + idle * 2;
     this.cape.rotation.x = -0.1 - Math.min(0.75, speed * 0.09) - Math.max(0, Math.min(0.6, -p.vy * 0.04)) + idle;
     this.shadow.visible = floor !== null;

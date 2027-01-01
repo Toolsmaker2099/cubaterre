@@ -46,6 +46,60 @@ function paint(layer: number, fn: (x: number, y: number) => Px): void {
   }
 }
 
+/** Tableaux, fleurs, légumes et pousses. Ligne 0 = bas de l'image ; transparence = 0. */
+function garden(leaf: ReturnType<typeof cells>, dirt: (x: number, y: number) => RGB, n8: (x: number, y: number) => number): void {
+  const NO: Px = [80, 140, 60, 0], STEM: RGB = [74, 138, 62], DARK: RGB = [46, 104, 52];
+  const disc = (x: number, y: number, a: number, b: number, r: number) => Math.hypot(x - a, y - b) < r;
+  // ---- Tableaux ----
+  const scene: ((x: number, y: number) => RGB)[] = [
+    // Montagne au soleil couchant.
+    (x, y) => { const h = 20 - Math.abs(x - 12) * 1.1, g = 14 - Math.abs(x - 24) * 0.9; return y < 6 ? (y % 2 ? [52, 92, 130] : [72, 120, 158]) : y < h ? (y > h - 5 ? [246, 244, 250] : [92, 84, 122]) : y < g ? [124, 104, 140] : disc(x, y, 23, 22, 4) ? [255, 226, 120] : mix([255, 168, 96], [246, 110, 110], y / 31); },
+    // Voilier.
+    (x, y) => (y < 9 ? (Math.sin(x * 0.9 + y * 2) > 0.5 ? [120, 190, 220] : [48, 128, 180]) : y < 12 && x > 8 && x < 24 && x - 8 > 12 - y && 24 - x > 12 - y ? [150, 84, 50] : x === 16 && y < 27 ? [90, 60, 44] : x > 16 && y > 12 && x - 16 < (27 - y) * 0.55 ? [250, 246, 236] : x < 16 && y > 12 && 16 - x < (24 - y) * 0.55 ? [226, 74, 60] : mix([206, 236, 248], [126, 192, 234], y / 31)),
+    // Tournesol dans un vase.
+    (x, y) => { const r = Math.hypot(x - 16, y - 21), a = Math.atan2(y - 21, x - 16); return r < 3.6 ? [104, 62, 34] : r < 7.5 + 1.6 * Math.cos(a * 8) ? [255, 200, 52] : y < 11 && Math.abs(x - 16) < 3 + y * 0.35 ? [66, 120, 190] : Math.abs(x - 16) < 1 && y < 15 ? STEM : y < 5 ? [176, 122, 78] : [250, 232, 196]; },
+    // Chat.
+    (x, y) => { const ear = (c: number) => y > 20 && y < 27 && Math.abs(x - c) < (27 - y) * 0.6; return disc(x, y, 12, 16, 1.7) || disc(x, y, 20, 16, 1.7) ? [60, 170, 90] : disc(x, y, 16, 12.5, 1.1) ? [240, 130, 140] : y < 12 && y > 9 && Math.abs(Math.abs(x - 16) - 3) < 0.7 ? [70, 50, 50] : disc(x, y, 16, 14, 9) || ear(10) || ear(22) ? (x % 7 === 0 && y > 17 ? [200, 120, 50] : [238, 160, 80]) : [92, 126, 170]; },
+    // Locomotive.
+    (x, y) => (disc(x, y, 9, 8, 3) || disc(x, y, 17, 8, 3) || disc(x, y, 25, 8, 3) ? (disc(x, y, 9, 8, 1.2) || disc(x, y, 17, 8, 1.2) || disc(x, y, 25, 8, 1.2) ? [244, 182, 63] : [44, 44, 56]) : y > 9 && y < 17 && x > 5 && x < 28 ? [44, 110, 168] : x > 18 && x < 28 && y > 16 && y < 23 ? (x > 20 && x < 26 && y > 17 && y < 22 ? [206, 236, 248] : [44, 110, 168]) : x > 7 && x < 11 && y > 16 && y < 21 ? [44, 44, 56] : disc(x, y, 11, 25, 2.6) || disc(x, y, 16, 27, 2) ? [255, 255, 255] : y < 5 ? [136, 110, 84] : y === 5 ? [90, 90, 104] : [255, 226, 168]),
+    // Formes de couleur.
+    (x, y) => (disc(x, y, 11, 20, 6) ? [224, 72, 60] : x > 15 && x < 27 && y > 5 && y < 16 ? [50, 104, 196] : y > 15 && x > 17 && x < 30 && y - 15 < 12 - Math.abs(x - 23.5) * 1.8 ? [250, 204, 60] : x > 3 && x < 12 && y > 4 && y < 9 ? [60, 160, 120] : [248, 242, 226]),
+  ];
+  scene.forEach((fn, k) => paint(T.painting + k, fn));
+  // ---- Fleurs ----
+  const stem = (x: number, y: number, top: number): Px | null => (Math.abs(x - 15.5) < 1.2 && y < top ? STEM : (Math.abs(x - 15.5 - (y - 4) * 0.9) < 1.6 || Math.abs(x - 15.5 + (y - 7) * 0.9) < 1.6) && y > 3 && y < 13 ? DARK : null);
+  const head = (x: number, y: number, cx: number, cy: number, r: number, n: number, petal: RGB, heart: RGB, core: number): Px | null => { const d = Math.hypot(x - cx, y - cy), a = Math.atan2(y - cy, x - cx); return d < core ? heart : d < r * (0.78 + 0.26 * Math.cos(a * n)) ? mul(petal, 0.86 + 0.18 * (d / r)) : null; };
+  const petals: ((x: number, y: number) => Px)[] = [
+    (x, y) => { const d = Math.hypot(x - 15.5, y - 22); return d < 7 ? (Math.sin(d * 1.9 + Math.atan2(y - 22, x - 15.5) * 2) > 0.45 ? [164, 26, 40] : [226, 52, 60]) : stem(x, y, 18) ?? NO; },
+    (x, y) => { const u = Math.abs(x - 15.5); return y > 14 && y < 26 - (u < 2 ? 0 : Math.abs(u - 4) * 1.4) && u < 6.4 - Math.max(0, 18 - y) * 1.1 ? mul([244, 108, 164], u < 1.6 ? 1.1 : u > 4.6 ? 0.84 : 0.96) : stem(x, y, 16) ?? NO; },
+    (x, y) => head(x, y, 15.5, 22.5, 9, 12, [255, 206, 46], [108, 66, 36], 4.2) ?? stem(x, y, 20) ?? NO,
+    (x, y) => head(x, y, 15.5, 21, 7.6, 9, [255, 255, 255], [250, 198, 50], 2.6) ?? stem(x, y, 17) ?? NO,
+    (x, y) => { for (const [c, t] of [[9, 24], [15.5, 30], [22, 26]]) { if (Math.abs(x - c) < 2.4 && y > 12 && y < t) return (x + y * 2) % 5 < 3 ? [158, 110, 216] : [122, 78, 184]; if (Math.abs(x - c) < 0.8 && y <= 12) return STEM; } return NO; },
+    (x, y) => head(x, y, 15.5, 21, 7.4, 7, [74, 120, 232], [44, 60, 150], 2.2) ?? stem(x, y, 17) ?? NO,
+  ];
+  petals.forEach((fn, k) => paint(T.flower + k, fn));
+  // ---- Légumes : une touffe, puis la même avec ses fruits. ----
+  const tuft = (x: number, y: number, c: RGB, n: number): Px => { for (let i = 0; i < n; i++) { const t = (i - (n - 1) / 2) / n, top = 30 - Math.abs(t) * 14; if (y < top && Math.abs(x - 15.5 - t * y * 1.15 - t * 8) < 1.9 - y * 0.03) return mul(c, 0.82 + ((i * 7) % 5) * 0.07); } return NO; };
+  const bush = (x: number, y: number): Px => { const q = leaf(x, y); return Math.hypot((x - 15.5) / 13, (y - 15) / 15.5) < 1 && !(q.edge < 1.4 && q.id % 2) ? mul([72, 148, 66], q.edge < 2 ? 0.78 : 1.02) : Math.abs(x - 15.5) < 1.2 && y < 8 ? STEM : NO; };
+  paint(T.crop, (x, y) => tuft(x, y, [92, 174, 74], 7));
+  paint(T.crop + 1, (x, y) => (y < 9 && (Math.abs(x - 9) < 3 || Math.abs(x - 22) < 3) ? (y % 4 === 0 ? [212, 102, 30] : [244, 138, 46]) : tuft(x, y, [92, 174, 74], 7)));
+  paint(T.crop + 2, bush);
+  paint(T.crop + 3, (x, y) => { for (const [a, b] of [[9, 9], [21, 13], [13, 20], [22, 23]]) { const d = Math.hypot(x - a, y - b); if (d < 3.6) return d < 1.4 && x < a ? [255, 150, 130] : [222, 50, 42]; } return bush(x, y); });
+  paint(T.crop + 4, (x, y) => tuft(x, y, [122, 188, 80], 8));
+  paint(T.crop + 5, (x, y) => { const p = tuft(x, y, [226, 184, 84], 8); return p[3] !== 0 && y > 17 ? ((x + y) % 3 ? [246, 206, 98] : [196, 146, 52]) : p; });
+  for (const k of [6, 7]) paint(T.crop + k, (x, y) => { for (const [a, b, r] of [[8, 9, 7], [23, 11, 7.4], [15, 20, 7]]) if (disc(x, y, a, b, r)) return mul([82, 150, 66], Math.abs(x - a) < 0.8 || Math.abs(y - b) < 0.8 ? 1.22 : 0.94); return Math.abs(x - 15.5) < 1.2 && y < 16 ? STEM : NO; });
+  paint(T.soil, (x, y) => mul(mix(dirt(x, y), [86, 54, 36], 0.6), x % 8 < 2 ? 0.66 : x % 8 === 4 ? 1.12 : 0.94 + n8(x, y) * 0.1));
+  // ---- Pousses ----
+  const trunk = (x: number, y: number, top: number): Px => (Math.abs(x - 15.5) < 1.6 && y < top ? [124, 82, 54] : NO);
+  const crown = (x: number, y: number): RGB => { const q = leaf(x, y); return mul([78, 156, 74], q.edge < 2 ? 0.76 : 1.04); };
+  const round = (x: number, y: number) => disc(x, y, 15.5, 21, 8.6) || disc(x, y, 9.5, 16, 5) || disc(x, y, 22, 17, 5);
+  paint(T.sapling, (x, y) => (round(x, y) ? crown(x, y) : trunk(x, y, 15)));
+  paint(T.sapling + 1, (x, y) => (y > 6 && y < 31 && Math.abs(x - 15.5) < ((31 - y) % 9) * 0.55 + (31 - y) * 0.26 ? mul([46, 112, 74], (x * 3 + y) % 5 === 0 ? 1.25 : 1) : trunk(x, y, 9)));
+  const apple = (x: number, y: number, list: number[][]): Px | null => { for (const [a, b] of list) { const d = Math.hypot(x - a, y - b); if (d < 2.9) return d < 1.2 && x < a ? [255, 160, 140] : [216, 44, 46]; } return null; };
+  paint(T.sapling + 2, (x, y) => (round(x, y) ? apple(x, y, [[11, 17], [19, 23], [20, 15.5]]) ?? crown(x, y) : trunk(x, y, 15)));
+  paint(T.apples, (x, y) => { const q = leaf(x, y); return apple(x, y, [[7, 8], [22, 12], [13, 23], [27, 26]]) ?? (q.edge < 0.9 && q.id % 5 === 0 ? [40, 98, 58, 0] : mul(mix([44, 118, 66], [112, 180, 84], (q.id * 0.41) % 1), q.edge < 2 ? 0.78 : 1)); });
+}
+
 function build(): void {
   const n4 = tileNoise(1, 4), n8 = tileNoise(2, 8), n16 = tileNoise(3, 16), m4 = tileNoise(4, 4);
   const pebble = cells(5, 5);
@@ -273,6 +327,7 @@ function build(): void {
       return shine ? [...lit(1.45), 170] : [...lit(1.04), 118];
     });
   });
+  garden(leaf, dirt, n8);
   paint(T.bedrock, (x, y) => mix([40, 34, 50], [84, 74, 92], step(n8(x, y), 4)));
 }
 build();

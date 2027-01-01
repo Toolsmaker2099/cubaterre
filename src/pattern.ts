@@ -1,4 +1,4 @@
-import { AIR, BARRIER, BED, BEDS, BEDROCK, BLOCKS, BRIDGE, BUTTON, DOOR, FENCE, FLOW, GARLAND, GATE, HEARTH, IS_FREE, IS_ITEM, IS_RAIL, IS_SHAPED, itemOf, LADDER, LEVER, MATERIALS, SIGN, SIGNAL, SLAB, STAIRS, SWITCH, TORCH, TRAPDOOR, WATER } from './blocks';
+import { AIR, BARRIER, CHAIR, PAINTING, PAINTINGS, SHELF, SOFA, SOFAS, BED, BEDS, BEDROCK, BLOCKS, BRIDGE, BUTTON, DOOR, FENCE, FLOW, GARLAND, GATE, HEARTH, IS_FREE, IS_ITEM, IS_RAIL, IS_SHAPED, itemOf, LADDER, LEVER, MATERIALS, SIGN, SIGNAL, SLAB, STAIRS, SWITCH, TORCH, TRAPDOOR, WATER } from './blocks';
 import { WIRED } from './objects';
 import { isJunction, isSwitch, railKind, routesOf, SHAPES } from './rails';
 import { H, idx } from './terrain';
@@ -161,7 +161,7 @@ export function hollow(w: World, a: Vec, b?: Vec): Cell[] {
 export interface Turn { m: readonly number[]; flip: boolean }
 export const QUARTER: Turn = { m: [2, 3, 1, 0], flip: false }, FLIP_X: Turn = { m: [1, 0, 2, 3], flip: true }, FLIP_Z: Turn = { m: [0, 1, 3, 2], flip: true };
 /** Objets dont les deux premiers bits sont une direction. */
-const FACED: [from: number, n: number][] = [[STAIRS, 32], [GATE, 8], [DOOR, 32], [TRAPDOOR, 16], [LADDER, 4], [BED, 8 * BEDS.length], [SIGN, 8], [HEARTH, 8], [GARLAND, 4], [LEVER, 16], [SIGNAL, 8], [BRIDGE, 24], [BARRIER, 16], [SWITCH, 16]];
+const FACED: [from: number, n: number][] = [[STAIRS, 32], [GATE, 8], [DOOR, 32], [TRAPDOOR, 16], [LADDER, 4], [BED, 8 * BEDS.length], [SIGN, 8], [HEARTH, 8], [GARLAND, 4], [LEVER, 16], [SIGNAL, 8], [BRIDGE, 24], [BARRIER, 16], [SWITCH, 16], [CHAIR, 4], [SOFA, 4 * SOFAS.length], [SHELF, 4], [PAINTING, 4 * PAINTINGS]];
 export function turnId(id: number, t: Turn): number {
   if (id >= TORCH && id < TORCH + 10) { const s = id - TORCH, k = s % 5; return k ? id - k + 1 + t.m[k - 1] : id; }
   if (id >= BUTTON && id < BUTTON + 10) { const s = id - BUTTON, k = s % 5; return k ? id - k + 1 + t.m[k - 1] : id; }

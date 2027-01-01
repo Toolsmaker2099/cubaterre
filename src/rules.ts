@@ -32,7 +32,7 @@ export const cleanName = (s: unknown): string => [...String(s ?? '').replace(/[\
 
 // ---- Messages, en JSON ----
 export interface Person extends Rights { id: number; name: string; look: unknown; on: boolean }
-/** x, y, z, yaw, pitch, drapeaux (1 au sol, 2 vole, 4 en pause), bloc tenu, nombre de gestes, voiture où il est monté (0 : à pied). */
+/** x, y, z, yaw, pitch, drapeaux (1 au sol, 2 vole, 4 en pause, 8 assis), bloc tenu, nombre de gestes, voiture où il est monté (0 : à pied). */
 export type Place = number[];
 export type Sign = [x: number, y: number, z: number, text: string];
 /** Un morceau : « cx,cz » puis case, bloc, auteur, à la suite. */

@@ -2,12 +2,14 @@ import './fonts.css';
 import './style.css';
 import * as THREE from 'three';
 import { KINDS, MOST_KEPT, Animals, type Beast } from './animals';
-import { AIR, ANIMALS, BED, BEDROCK, BEDS, BLOCKS, BOMBS, AND, BARRIER, BELL, BRIDGE, BRAZIER, BUTTON, CABLE, CAMPFIRE, CANDLE, craterWidth, CROSS, DELAYS, DETECTOR, DOOR, DRILL, FLUE, GATE, HEARTH, IS_ACTIVE, IS_FREE, IS_RAIL, IS_SOURCE, IS_WATER, isAnimal, itemOf, KEG, LADDER, LEVER, LIFT, MEGA, OR, PLACE, PLATE, POST, RAIL, SIGN, SIGNAL, SUPER, SWITCH, TABLE_LAMP, TIMER, TNT, TOGGLE, TORCH, TRAIN, TRAPDOOR, TURBO, WAGON, WATER } from './blocks';
+import { AIR, ANIMALS, CARROT, CHAIR, CROPS, FLOWER, FLOWERS, PAINTING, SAPLING, SAPLINGS, SOFA, SOFAS, TABLE, BED, BEDROCK, BEDS, BLOCKS, BOMBS, AND, BARRIER, BELL, BRIDGE, BRAZIER, BUTTON, CABLE, CAMPFIRE, CANDLE, craterWidth, CROSS, DELAYS, DETECTOR, DOOR, DRILL, FLUE, GATE, HEARTH, IS_ACTIVE, IS_FREE, IS_RAIL, IS_SOURCE, IS_WATER, isAnimal, itemOf, KEG, LADDER, LEVER, LIFT, MEGA, OR, PLACE, PLATE, POST, RAIL, SIGN, SIGNAL, SUPER, SWITCH, TABLE_LAMP, TIMER, TNT, TOGGLE, TORCH, TRAIN, TRAPDOOR, TURBO, WAGON, WATER } from './blocks';
 import { Builder } from './builder';
 import { BuildPanel } from './buildpanel';
 import { Circuit } from './circuit';
 import { Drill, WAYS } from './drill';
 import { Fluid } from './fluid';
+import { Garden } from './garden';
+import { isCrop, isPainting, isPlant, isRipe, isSapling, isSeat, nextPainting, planHome, seatOf as seatAt, watchHome } from './home';
 import { Hotbar } from './hotbar';
 import { Input, type Actions } from './input';
 import { bedPair, flip, flueTop, hasText, isBed, isFire, isLit, isSign, placeName, planObject, touchLight, watchObjects } from './objects';
@@ -100,7 +102,7 @@ async function boot(): Promise<void> {
     changed: () => panel?.refresh(),
     tell: t => tell(t),
     said: (p, t) => toast(`${p.name} : ${t}`),
-    touched: () => { if (ready && !ride && !player.fits(player.x, player.y, player.z)) player.unstick(); },
+    touched: () => { if (ready && !ride && !seat && !player.fits(player.x, player.y, player.z)) player.unstick(); },
     over: e => void ended(e),
     seat: (id, who) => { const car = trains.cars.find(c => c.id === id); return car && trains.loaded(car) ? seatOf(car, who) : null; },
   });
@@ -145,15 +147,15 @@ async function boot(): Promise<void> {
   /** Commande choisie avec l'outil Câble. */
   let wiring: Vec | null = null;
   /** Joueurs à pied, celui-ci et les autres. */
-  const bodies = () => { const now = performance.now(); return [...(ride ? [] : [{ x: player.x, y: player.y, z: player.z, ground: !player.flying }]), ...[...party.mates.values()].filter(m => m.here && !m.car).map(m => { const p = m.pose(now); return { x: p.x, y: p.y, z: p.z, ground: !p.flying }; })]; };
+  const bodies = () => { const now = performance.now(); return [...(ride || seat ? [] : [{ x: player.x, y: player.y, z: player.z, ground: !player.flying }]), ...[...party.mates.values()].filter(m => m.here && !m.car).map(m => { const p = m.pose(now); return { x: p.x, y: p.y, z: p.z, ground: !p.flying }; })]; };
   let asleep: { t: number; x: number; y: number; z: number; d: number } | null = null;
-  let fluid!: Fluid, circuit!: Circuit, tnt!: Explosives, trains!: Trains, railnet!: RailNet, animals!: Animals, shake = 0;
+  let fluid!: Fluid, circuit!: Circuit, tnt!: Explosives, trains!: Trains, railnet!: RailNet, animals!: Animals, garden!: Garden, shake = 0;
   /** Voiture dans laquelle le joueur est monté, et rotation de la voie que la vue doit encore suivre. */
-  let ride: Car | null = null, rideYaw = 0, turnLeft = 0, puffAt = 0;
+  let seat: Vec | null = null, ride: Car | null = null, rideYaw = 0, turnLeft = 0, puffAt = 0;
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const enter = (w: World) => {
     builder.attach(w); w.onEdit((e, before, origin) => { if (gesture && origin === 'local') gesture.push({ ...e, before }); });
-    world = w; player.world = w; view.setWorld(w); watch(w); fluid = new Fluid(w); watchRails(w); watchShapes(w); watchObjects(w); watchMachines(w); ride = null; wiring = null; asleep = null;
+    world = w; player.world = w; view.setWorld(w); watch(w); fluid = new Fluid(w); watchRails(w); watchShapes(w); watchObjects(w); watchMachines(w); watchHome(w); ride = seat = null; wiring = null; asleep = null;
     w.onWrite((_x, y, _z, _t, origin) => { hasEdit(); if (y === SKY && origin === 'remote') showSky(); else view.signs.refresh(); });
     animals = new Animals(w, own => {
       // Seul dans ce monde, tous les chiens et les chats suivent le joueur ; à plusieurs, chacun a les siens.
@@ -161,6 +163,11 @@ async function boot(): Promise<void> {
       if (!who || who === party.me) return { x: player.x, y: player.y, z: player.z, ground: player.grounded && !ride && !player.flying };
       const m = party.mates.get(who), p = m?.here ? m.pose(performance.now()) : null;
       return p && { x: p.x, y: p.y, z: p.z, ground: p.grounded && !p.flying && !m!.car };
+    });
+    garden = new Garden(w, {
+      tends: (p, tree) => (!current.room || party.tends(p.x, p.y, p.z, tree, player)) && !(tree && crowded(p)),
+      rain: () => view.weather.wet > 0.3,
+      grown: p => { thud('place'); if (ready && !ride && !player.fits(player.x, player.y, player.z) && !player.makeRoom()) player.unstick(); view.burst(p.x, p.y + 1, p.z, BLOCKS[SAPLING].color); },
     });
     animals.voice = b => cry(b.kind.word, Math.hypot(b.x - player.x, b.y - player.y, b.z - player.z));
     trains = new Trains(w, {
@@ -183,8 +190,8 @@ async function boot(): Promise<void> {
       under: (x, z, y) => bodies().some(b => b.x > x - 0.3 && b.x < x + 1.3 && b.z > z - 0.3 && b.z < z + 1.3 && b.y < y - 0.05 && b.y + 1.8 > y),
       busy: p => trains.busy(p.x, p.y, p.z),
       light: p => { if (!current.room || party.mayBlast()) tnt.light(p.x, p.y, p.z); },
-      carried: (x, z, top) => { if (!ride && !player.flying && player.x > x - 0.3 && player.x < x + 1.3 && player.z > z - 0.3 && player.z < z + 1.3 && Math.abs(player.y - top) < 0.62 && player.vy <= 0.1) player.carry(top); },
-      moved: () => { if (ready && !ride && !player.fits(player.x, player.y, player.z) && !player.makeRoom()) player.unstick(); },
+      carried: (x, z, top) => { if (!ride && !seat && !player.flying && player.x > x - 0.3 && player.x < x + 1.3 && player.z > z - 0.3 && player.z < z + 1.3 && Math.abs(player.y - top) < 0.62 && player.vy <= 0.1) player.carry(top); },
+      moved: () => { if (ready && !ride && !seat && !player.fits(player.x, player.y, player.z) && !player.makeRoom()) player.unstick(); },
       noise: (what, p) => { const d = Math.hypot(p.x - player.x, p.y - player.y, p.z - player.z); if (what === 'bell') ding(d); else if (what === 'heavy') rumble(d); else if (d < 16) click(IS_ACTIVE[w.get(p.x, p.y, p.z)] === 1); },
     });
     // Les deux doivent être arrêtés, même si le premier n'avait rien en cours.
@@ -248,6 +255,7 @@ async function boot(): Promise<void> {
     if (!by) trains.claim(car); else if (now - toldDriver > 6000) { toldDriver = now; toast(`${party.nameOf(by)} conduit. Tu es passager.`); }
   };
   const board = (car: Car) => {
+    stand();
     if (current.room && !party.on) { toast('Connexion perdue : les trains attendront.'); return; }
     if (current.room && aboard(car, party.me).length > (car.kind === TRAIN ? 1 : 2)) { toast(car.kind === TRAIN ? 'La locomotive est prise : monte dans un wagon.' : 'Ce wagon est plein.'); return; }
     ride = car; player.flying = false; turnLeft = 0;
@@ -259,6 +267,37 @@ async function boot(): Promise<void> {
     toast(by ? `${party.nameOf(by)} conduit. Tu es passager.` : !trains.pulled(car) ? 'Ce wagon a besoin d\'une locomotive pour rouler.'
       : input.touch ? 'Joystick vers le haut pour avancer, vers le bas pour freiner et reculer.' : 'Z pour avancer, S pour freiner et reculer, R pour aller plus vite, E pour descendre.');
   };
+  // ---- S'asseoir ----
+  const sit = (x: number, y: number, z: number) => {
+    const s = seatAt(world.get(x, y, z)), now = performance.now();
+    if ([...party.mates.values()].some(m => { if (!m.sat) return false; const p = m.pose(now); return Math.floor(p.x) === x && Math.floor(p.z) === z && Math.abs(p.y - y) < 1; })) { toast('Cette place est prise.'); return; }
+    // Assis, la tête arrive à 1,6 au-dessus du sol : il faut de la place au-dessus du siège.
+    if (world.solid(x, y + 1, z)) { toast('Pas la place de s\'asseoir ici.'); return; }
+    seat = { x, y, z }; player.flying = false; player.yaw = s.yaw; player.pitch = 0; settleSeat();
+    toast(input.touch ? 'Bouge le joystick pour te lever.' : 'Avance ou appuie sur E pour te lever.');
+  };
+  /** Les hanches sont à un demi-bloc des pieds : assis, ceux-ci restent près du sol. */
+  const settleSeat = () => { if (seat) Object.assign(player, { x: seat.x + 0.5, y: seat.y + seatAt(world.get(seat.x, seat.y, seat.z)).up - 0.47, z: seat.z + 0.5, vx: 0, vy: 0, vz: 0, sink: 0, grounded: true }); };
+  /** Se lève devant le siège si possible, sinon à côté, sinon debout dessus. */
+  const stand = () => {
+    if (!seat) return;
+    const { x, y, z } = seat, id = world.get(x, y, z), d = isSeat(id) ? seatAt(id).d : 0;
+    seat = null;
+    const to = (isSeat(id) ? [d, ...[0, 1, 2, 3].filter(q => q !== d && q !== (d ^ 1))] : []).flatMap(q => [0, 1, -1].map(u => ({ x: x + 0.5 + [0.85, -0.85, 0, 0][q], y: y + u + 0.01, z: z + 0.5 + [0, 0, 0.85, -0.85][q] }))).find(p => player.fits(p.x, p.y, p.z) && world.solid(Math.floor(p.x), Math.floor(p.y) - 1, Math.floor(p.z)))
+      ?? [0.01, 0.64, 1.01].map(u => ({ x: x + 0.5, y: y + u, z: z + 0.5 })).find(p => player.fits(p.x, p.y, p.z));
+    if (to) Object.assign(player, to); else player.unstick();
+  };
+  // ---- Jardin ----
+  /** Quelqu'un d'autre est trop près pour qu'un arbre grandisse ici ; ce joueur-ci, lui, se décale. */
+  const crowded = (p: Vec) => bodies().slice(ride || seat ? 0 : 1).some(b => Math.hypot(b.x - p.x - 0.5, b.z - p.z - 0.5) < 3.2 && b.y > p.y - 2 && b.y < p.y + 9);
+  const tend = (p: Vec, id: number) => {
+    if (isSapling(id)) {
+      if (current.room && !party.mayWrite(p.x, p.y, p.z)) return;
+      if (crowded(p)) { toast('Un joueur est trop près : l\'arbre attend.'); return; }
+      splash(p); if (!garden.grow(p)) toast('Il n\'y a pas la place pour un arbre ici.');
+    } else if (isRipe(id)) { if (garden.harvest(p)) { view.burst(p.x, p.y, p.z, BLOCKS[id].color); thud('break'); toast(`${CROPS[(id - CARROT) >> 2].the}. Ça repousse.`); } } else { splash(p); garden.grow(p); }
+  };
+  const splash = (p: Vec) => { view.burst(p.x, p.y + 0.5, p.z, 0x6ec3f0); thud('place'); };
   const leave = () => {
     if (!ride) return;
     const p = trains.has(ride) ? trains.pose(ride) : { x: player.x, y: player.y, z: player.z, yaw: rideYaw };
@@ -293,7 +332,7 @@ async function boot(): Promise<void> {
     }
   };
   /** Le joueur tel qu'on le montre : la hauteur est adoucie sur les marches. */
-  const shown = () => ({ x: player.x, y: player.y - player.sink, z: player.z, yaw: player.yaw, pitch: player.pitch, vx: player.vx, vy: player.vy, vz: player.vz, grounded: player.grounded, flying: player.flying });
+  const shown = () => ({ x: player.x, y: player.y - player.sink, z: player.z, yaw: player.yaw, pitch: player.pitch, vx: player.vx, vy: player.vy, vz: player.vz, grounded: player.grounded, flying: player.flying, ...(seat && isSeat(world.get(seat.x, seat.y, seat.z)) ? { seat: seatAt(world.get(seat.x, seat.y, seat.z)).yaw } : {}) });
   /** Écrit plusieurs blocs d'un coup (porte, double porte). */
   const applyAll = (list: Placed[]) => { let any = false; for (const b of list) any = world.apply(b) || any; return any; };
   const touches = (b: Placed) => player.overlaps(b.x, b.y, b.z, solidParts(b.id, world.near(b.x, b.y, b.z)));
@@ -370,10 +409,10 @@ async function boot(): Promise<void> {
   };
   const travel = (back: boolean) => {
     if (!playing || asleep || writer.open) return;
-    const h = world.history, had = ride || player.fits(player.x, player.y, player.z), list = back ? h.undo() : h.redo();
+    const h = world.history, had = ride || seat || player.fits(player.x, player.y, player.z), list = back ? h.undo() : h.redo();
     if (!list) { toast(back ? 'Plus rien à annuler.' : 'Plus rien à rétablir.'); return; }
     hasEdit(); builder.refresh(); thud(back ? 'break' : 'place');
-    if (had && !ride && !player.fits(player.x, player.y, player.z) && !player.makeRoom()) { player.unstick(); player.vx = player.vy = player.vz = 0; toast('Un bloc est revenu à ta place : te voilà juste à côté.'); return; }
+    if (had && !ride && !seat && !player.fits(player.x, player.y, player.z) && !player.makeRoom()) { player.unstick(); player.vx = player.vy = player.vz = 0; toast('Un bloc est revenu à ta place : te voilà juste à côté.'); return; }
     let near = Infinity;
     for (const c of list) near = Math.min(near, Math.hypot(c.x - player.x, c.y - player.y, c.z - player.z));
     if (near > 24 && near < Infinity) toast(`Coup ${back ? 'annulé' : 'rétabli'} à ${Math.round(near)} blocs d'ici.`);
@@ -508,6 +547,7 @@ async function boot(): Promise<void> {
       spent = false;
     }
     if (kind === 'light' && ride) { leave(); return; }
+    if (kind === 'light' && seat) { stand(); return; }
     if (builder.tool) { useTool(kind, at); return; }
     if (hotbar.held === DRILL && kind === 'break') { dig(); return; }
     const held = hotbar.held, { block: hit, car, beast } = aim(at, (kind === 'break' && held === WATER) || (kind === 'place' && held === FISH));
@@ -541,7 +581,10 @@ async function boot(): Promise<void> {
     if (hit.id in BOMBS && (kind === 'light' || (kind === 'place' && hit.id === TNT && held !== TNT))) { if (current.room && !party.mayBlast()) { spent = true; return; } tnt.light(hit.x, hit.y, hit.z); thud('place'); return; }
     if ((kind === 'light' || kind === 'place') && canOpen(hit.id)) { spent = true; useDoor(hit.x, hit.y, hit.z); return; }
     if (kind === 'light' || kind === 'place') {
-      if (isBed(hit.id)) { spent = true; lieDown(hit.x, hit.y, hit.z); return; }
+      if (isSeat(hit.id) && (kind === 'light' || !isSeat(held))) { spent = true; stand(); sit(hit.x, hit.y, hit.z); return; }
+      if (isCrop(hit.id) || isSapling(hit.id)) { spent = true; tend(hit, hit.id); return; }
+      if (isPainting(hit.id)) { spent = true; if (world.apply({ x: hit.x, y: hit.y, z: hit.z, id: nextPainting(hit.id) })) click(true); return; }
+      if (isBed(hit.id)) { spent = true; stand(); lieDown(hit.x, hit.y, hit.z); return; }
       if (hasText(hit.id)) { spent = true; editSign(hit.x, hit.y, hit.z); return; }
       if (kind === 'light' ? TOGGLE[hit.id] : touchLight(hit, held)) { spent = true; if (applyAll(flip(world, hit.x, hit.y, hit.z))) click(!isLit(hit.id)); return; }
     }
@@ -593,12 +636,12 @@ async function boot(): Promise<void> {
     if (held === WATER) { if (IS_FREE[world.get(x, y, z)] && world.apply({ x, y, z, id: held })) thud('place'); return; }
     const free = (a: number, b: number, c: number) => b < H && IS_FREE[world.get(a, b, c)] === 1;
     if (reserved(world.get(x, y, z))) { toast('Cette place est gardée pour le pont-levis ou la barrière.'); return; }
-    const list = planMachine(world, held, hit, player.yaw, free) ?? planObject(world, held, hit, player.yaw, free) ?? plan(world, held, hit, player.yaw, free);
+    const list = planHome(world, held, hit, player.yaw, free) ?? planMachine(world, held, hit, player.yaw, free) ?? planObject(world, held, hit, player.yaw, free) ?? plan(world, held, hit, player.yaw, free);
     if (typeof list === 'string') { toast(list); return; }
     if (list.some(touches) || list.some(b => BLOCKS[b.id].solid && someone(b)) || !applyAll(list)) return;
     thud('place');
     // Garder le doigt appuyé ne doit pas ouvrir la porte qu'on vient de poser.
-    if (canOpen(held) || TOGGLE[held] || isBed(held) || held >= LEVER) spent = true;
+    if (canOpen(held) || isPainting(held) || isPlant(held) || TOGGLE[held] || isBed(held) || held >= LEVER) spent = true;
     if (hasText(held) && world.get(list[0].x, list[0].y, list[0].z) === list[0].id) { spent = true; editSign(list[0].x, list[0].y, list[0].z); }
   };
   const input = new Input(canvas, {
@@ -615,7 +658,7 @@ async function boot(): Promise<void> {
     build: () => tools.toggle(true),
     adjust: d => { const t = builder.tool; return !!t && builder.chips().some(c => c.id === 'plus') && builder.press(d > 0 ? 'plus' : 'moins'); },
     steer(side) { if (next && ride && !trains.driver(ride) && next.turned !== ((side === 1) === next.right)) flipSwitch(next.x, next.y, next.z); },
-    toggleFly() { if (asleep) return; leave(); if (ride) return; player.flying = !player.flying; if (player.flying) player.vy = 3; },
+    toggleFly() { if (asleep) return; stand(); leave(); if (ride) return; player.flying = !player.flying; if (player.flying) player.vy = 3; },
     changeView() {
       const next: Record<Eyes, Eyes> = { dos: 'face', face: 'yeux', yeux: 'dos' };
       setEyes(next[prefs.eyes]); savePrefs(prefs); scope = 1; zoom = zoomGoal();
@@ -647,7 +690,7 @@ async function boot(): Promise<void> {
   });
   /** La carte met le monde en pause : rien ne bouge derrière elle. */
   const map = new WorldMap(view, player, open => { if (open) input.stop(); else if (playing) input.start(); }, (x, y, z) => {
-    ride = null; next = null; scoutX = scoutZ = 0;
+    ride = seat = null; next = null; scoutX = scoutZ = 0;
     const over = player.teleport(x, y, z);
     // On prépare le plus proche avant de montrer l'arrivée ; la suite se charge vite, sans figer l'image.
     const t = performance.now();
@@ -710,6 +753,15 @@ async function boot(): Promise<void> {
     [SIGN]: () => 'Pose le panneau, puis écris ton texte. Touche-le pour le changer.',
   });
   BEDS.forEach((_, i) => { tips[BED + 8 * i] = () => 'Couche-toi dans le lit le soir ou la nuit pour passer au matin.'; });
+  const sitTip = () => `${input.touch ? 'Touche l\'assise avec un autre bloc en main' : 'Clic droit ou E'} pour t'asseoir.`;
+  Object.assign(tips, {
+    [TABLE]: () => 'Pose plusieurs tables côte à côte pour en faire une grande.', [CHAIR]: sitTip,
+    ...Object.fromEntries(SOFAS.map((_, i) => [SOFA + 4 * i, () => `Pose plusieurs canapés côte à côte pour l'allonger. ${sitTip()}`])),
+    [PAINTING]: () => `Accroche le tableau à un mur. ${input.touch ? 'Touche-le' : 'Clic droit ou E'} pour changer d'image.`,
+    ...Object.fromEntries(CROPS.map((_, i) => [CARROT + 4 * i, () => `Plante dans l'herbe ou la terre : ça pousse tout seul, plus vite sous la pluie. ${input.touch ? 'Touche' : 'Clic droit ou E'} pour arroser, puis récolter.`])),
+    ...Object.fromEntries(SAPLINGS.map((_, i) => [SAPLING + i, () => `Laisse de la place autour : il deviendra grand en quelques minutes. ${input.touch ? 'Touche-le' : 'Clic droit ou E'} pour l'arroser et le faire grandir tout de suite.`])),
+    ...Object.fromEntries(FLOWERS.map((_, i) => [FLOWER + i, () => 'Les fleurs se plantent dans l\'herbe ou la terre.'])),
+  });
   /** Explique une seule fois par partie les blocs qui ont un usage particulier. */
   const explain = (id: number) => {
     if (!playing || hotbar.open || told.has(id) || !(id in tips)) return;
@@ -876,9 +928,9 @@ async function boot(): Promise<void> {
   let last = performance.now(), slow = { t: 0, n: 0 }, drift = 0, scoutX = 0, scoutZ = 0, arriving = false;
   let useShown = '';
   /** La dernière case d'une construction est posée. */
-  const built = () => { thud('place'); builder.refresh(); if (!ride && !player.fits(player.x, player.y, player.z)) { player.unstick(); player.vx = player.vy = player.vz = 0; } };
+  const built = () => { thud('place'); builder.refresh(); if (!ride && !seat && !player.fits(player.x, player.y, player.z)) { player.unstick(); player.vx = player.vy = player.vz = 0; } };
   const useOf = (id: number) => (canOpen(id) ? (isOpen(id) ? 'Fermer' : 'Ouvrir') : isBed(id) ? 'Dormir' : isSign(id) ? 'Écrire' : id === PLACE ? 'Nommer' : isSwitch(id) ? 'Aiguiller' : TOGGLE[id] ? (isLit(id) ? 'Éteindre' : 'Allumer')
-    : isLever(id) ? (IS_ACTIVE[id] ? 'Arrêter' : 'Activer') : isButton(id) ? 'Appuyer' : isBell(id) ? 'Sonner' : isTimer(id) ? 'Régler' : isLift(id) ? 'Monter ou descendre' : isBridge(id) || isBarrier(id) ? 'Actionner' : isSignal(id) ? 'Changer' : '');
+    : isLever(id) ? (IS_ACTIVE[id] ? 'Arrêter' : 'Activer') : isButton(id) ? 'Appuyer' : isBell(id) ? 'Sonner' : isTimer(id) ? 'Régler' : isLift(id) ? 'Monter ou descendre' : isBridge(id) || isBarrier(id) ? 'Actionner' : isSignal(id) || isPainting(id) ? 'Changer' : isSeat(id) ? 'S\'asseoir' : isRipe(id) ? 'Récolter' : isCrop(id) || isSapling(id) ? 'Arroser' : '');
   /** Ce que fera l'outil Câble sur ce bloc. */
   const wireOf = (id: number) => (isCommand(id) || (isLogic(id) && !wiring) ? 'Choisir' : wiring && isTarget(id) ? 'Relier' : '');
   const NO_CELLS: Cell[] = [];
@@ -888,11 +940,12 @@ async function boot(): Promise<void> {
   const frame = (now: number) => {
     requestAnimationFrame(frame);
     const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
-    party.place = [player.x, player.y, player.z, player.yaw, player.pitch, (player.grounded || ride ? 1 : 0) | (player.flying ? 2 : 0) | (playing ? 0 : 4), hotbar.held, swings, ride?.id ?? 0];
+    party.place = [player.x, player.y, player.z, player.yaw, player.pitch, (player.grounded || ride ? 1 : 0) | (player.flying ? 2 : 0) | (playing ? 0 : 4) | (seat ? 8 : 0), hotbar.held, swings, ride?.id ?? 0];
     // À plusieurs, le monde continue pendant que ce joueur regarde le menu ou la carte.
     const idle = ready && !!current.room && (!playing || map.open || character.open);
     if (ready && !map.open && !character.open && (playing || current.room)) animals.update(dt, player);
-    if (idle) { trains.update(dt, null, 0, false); if (ride && trains.has(ride)) followRide(dt); if (party.mayBuild) fluid.update(dt); tnt.update(dt); if (party.on) { circuit.update(dt); builder.update(6, built); } }
+    if (seat && !isSeat(world.get(seat.x, seat.y, seat.z))) stand();
+    if (idle) { if (!current.room || party.on) garden.update(dt); trains.update(dt, null, 0, false); if (ride && trains.has(ride)) followRide(dt); if (party.mayBuild) fluid.update(dt); tnt.update(dt); if (party.on) { circuit.update(dt); builder.update(6, built); } }
     // L'écran « Mon personnage » cache tout le monde : inutile de le dessiner derrière.
     if (ready && character.open) return;
     if (map.open) { map.frame(dt); return; }
@@ -914,11 +967,13 @@ async function boot(): Promise<void> {
       if (ride && (go.up || go.down || !trains.has(ride))) leave();
       if (current.room && ride && Math.abs(go.z) > 0.1 && trains.pulled(ride)) takeOver(ride);
       trains.update(dt, ride, -go.z, go.fast);
-      if (ride) followRide(dt); else { player.update(dt, go); puffAt += dt * 4; }
+      if (seat && (go.up || go.down || Math.hypot(go.x, go.z) > 0.25)) stand();
+      garden.update(dt);
+      if (ride) followRide(dt); else if (seat) settleSeat(); else { player.update(dt, go); puffAt += dt * 4; }
       const zk = input.zoomKeys();
       if (zk) zoomBy(Math.exp(zk * dt * 1.6));
       zoom += (zoomGoal() - zoom) * (1 - Math.exp(-dt * 16));
-      steam(); if (!current.room || party.mayBuild) fluid.update(dt); tnt.update(dt); if (!current.room || party.on) { if (!ride && player.grounded) circuit.press({ x: Math.floor(player.x), y: Math.floor(player.y + 0.05), z: Math.floor(player.z) }); circuit.update(dt); builder.update(8, built); } placeCamera();
+      steam(); if (!current.room || party.mayBuild) fluid.update(dt); tnt.update(dt); if (!current.room || party.on) { if (!ride && !seat && player.grounded) circuit.press({ x: Math.floor(player.x), y: Math.floor(player.y + 0.05), z: Math.floor(player.z) }); circuit.update(dt); builder.update(8, built); } placeCamera();
       shake = Math.max(0, shake - dt * 2);
       if (shake) { view.camera.rotation.x += Math.sin(now / 17) * shake * 0.03; view.camera.rotation.z = Math.sin(now / 23) * shake * 0.03; }
       target = asleep || writer.open || panel?.open || (input.dragLook && !input.touch) ? { block: null, car: null } : builder.tool ? { block: aim(null, false, FAR).block, car: null } : aim(null, hotbar.held === WATER);
@@ -946,17 +1001,17 @@ async function boot(): Promise<void> {
     view.showRange(bomb ? { x: bomb.x + 0.5, y: bomb.y + 0.5, z: bomb.z + 0.5, id: bomb.id } : lit);
     view.cables.update(playing && hotbar.held === CABLE, world, circuit, wiring, player);
     view.trains.sync(trains); view.showCharges(tnt.charges);
-    const use = ride ? 'Descendre' : tooled ? (builder.complete && !builder.direct && !builder.tooBig ? (builder.tool === 'copier' ? 'Copier' : 'Valider') : '') : target.beast ? beastUse(target.beast) : target.car ? 'Monter à bord' : hotbar.held === CABLE && target.block ? wireOf(target.block.id) : bomb ? 'Allumer' : target.block ? (isBridge(target.block.id) ? (isDown(world.get(...at3(anchor(world, target.block)))) ? 'Relever' : 'Abaisser') : useOf(target.block.id)) : '';
+    const use = ride ? 'Descendre' : seat ? 'Se lever' : tooled ? (builder.complete && !builder.direct && !builder.tooBig ? (builder.tool === 'copier' ? 'Copier' : 'Valider') : '') : target.beast ? beastUse(target.beast) : target.car ? 'Monter à bord' : hotbar.held === CABLE && target.block ? wireOf(target.block.id) : bomb ? 'Allumer' : target.block ? (isBridge(target.block.id) ? (isDown(world.get(...at3(anchor(world, target.block)))) ? 'Relever' : 'Abaisser') : useOf(target.block.id)) : '';
     const info = bomb && !ride ? `${BLOCKS[bomb.id].name} : cratère de ${craterWidth(bomb.id)} blocs` : slice && !use ? WAYS[slice.way] : use === 'Nommer' && target.block ? placeName(world.signs.get(`${target.block.x},${target.block.y},${target.block.z}`)?.[3]) + (input.touch ? '' : ' (E : renommer)') : '';
     if (use + info !== useShown) {
       useShown = use + info; $('b-fire').textContent = use;
       $('hint').textContent = bomb ? (input.touch ? info : `E : allumer. ${info}`) : info || `E : ${use === 'Aiguiller' ? 'changer de voie' : use.toLowerCase()}`;
       document.body.classList.toggle('info', !!info);
-      document.body.classList.toggle('can-use', !!use); document.body.classList.toggle('riding', use === 'Descendre');
+      document.body.classList.toggle('can-use', !!use); document.body.classList.toggle('riding', use === 'Descendre' || use === 'Se lever');
     }
     dim(undoButton, !world.history.canUndo); dim(redoButton, !world.history.canRedo);
     document.body.classList.toggle('flying', player.flying);
-    view.animate(playing ? dt : 0, asleep ? { ...shown(), yaw: 0, pitch: 0, vx: 0, vy: 0, vz: 0, grounded: true, flying: false } : shown(), !!ride || !!asleep, asleep);
+    view.animate(playing ? dt : 0, asleep ? { ...shown(), yaw: 0, pitch: 0, vx: 0, vy: 0, vz: 0, grounded: true, flying: false } : shown(), !!ride || !!seat || !!asleep, asleep);
     view.mates.update(dt, party.mates, world, view.camera.position);
     view.animals.update(playing || current.room ? dt : 0, animals, view.camera.position, now / 1000);
     view.signs.update(dt, world, player.x, player.y, player.z);

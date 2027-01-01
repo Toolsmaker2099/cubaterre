@@ -58,7 +58,7 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 
 ## Lumières et objets
 - `src/objects.ts` : torche, bougies, feu de camp, cheminée et conduit, brasero, lampes, lampadaire, guirlande, blocs lumineux, lits, panneaux. Formes, pose (`planObject`), allumage (`flip`) et chute (`watchObjects`).
-- Identifiants 181 à 198 et 210 à 296, état compris. Libres : 199, 297 à 299, 350 à 359 pour les rails, puis dès 479 (200 à 209 aux explosifs, 300 à 339 aux aiguillages). `TOGGLE` donne le même objet allumé ou éteint.
+- Identifiants 181 à 198 et 210 à 296, état compris. Libres : 199, 297 à 299, 350 à 359 pour les rails, puis dès 565 (200 à 209 aux explosifs, 300 à 339 aux aiguillages). `TOGGLE` donne le même objet allumé ou éteint.
 - Une lumière se règle dans `src/blocks.ts` : `glow`, `tint` (couleur dans `TINTS`) et `dim` (plus faible). `lightField` (`src/mesher.ts`) calcule l'éclairage d'un morceau pour un coût qui ne dépend presque pas du nombre de lampes. Comme avant, la lumière traverse les murs.
 - Flammes : `glow: 2` sur une boîte, animée par le shader, donc sans calcul à chaque image. Fumée : douze feux au plus à la fois. Le feu ne brûle rien.
 - Panneaux : le texte est dans `World.signs`, changé seulement par `World.write()`, et sauvegardé dans la fiche du monde (`signs`). `src/signview.ts` n'affiche que les 32 plus proches.
@@ -94,6 +94,13 @@ Les chemins sont relatifs, donc le nom du dépôt peut changer. `sw.js` est gén
 - Déplacements : rien ne passe par le réseau. Chaque animal choisit un but d'après l'heure et son numéro, donc tous les appareils l'envoient au même endroit, à quelques pas près.
 - Chien et chat suivent leur maître (celui qui les a posés), se téléportent s'ils sont trop loin, et s'assoient quand on les touche.
 - `src/weather.ts` : pluie, neige, orage. En automatique, une tranche de cinq minutes tirée de la graine et de l'heure ; neige dans les pays froids, rien dans le désert. Le réglage appartient au monde (case 0, `SKY`, 0). La foudre et la neige ne changent aucun bloc.
+
+## Meubles et jardin
+- `src/home.ts` : formes, pose (`planHome`) et chute (`watchHome`) des meubles, fleurs, légumes et jeunes arbres. Identifiants 485 à 564, état compris ; libres dès 565.
+- Table et canapés se raccordent à leurs voisins : rien n'est enregistré, le dessin se déduit des cases d'à côté.
+- S'asseoir : `seat` dans `src/main.ts`. Les autres joueurs voient la pose grâce au drapeau 8 de `Place` et au siège qui est sous le personnage.
+- `src/garden.ts` : ce qui pousse. Tirage au sort toutes les 4 secondes, deux fois plus rapide sous la pluie, seulement près des joueurs. Un légume ne fait que changer d'état ; un arbre pose de vrais blocs, rattachés au coup qui l'a planté.
+- À plusieurs, un seul appareil fait pousser chaque plante (`Party.tends`). Un visiteur peut arroser et récolter, mais pas faire grandir un arbre.
 
 ## Sauvegarde en ligne
 - `src/cloud.ts` rapproche les mondes de l'appareil et leur copie dans le Worker Cloudflare « sauvegarde », partagé avec d'autres applis. Son adresse publique est dans `.env` ; vide, la fonction est masquée. Aucun secret dans ce dépôt.

@@ -76,9 +76,13 @@ export const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, COBBLE = 4, SAND = 5, SNOW
   /** Outil qui relie une commande à un objet : jamais dans la grille. */
   CABLE = 478,
   /** Animaux, dans l'ordre de ANIMALS : jamais dans la grille (voir animals.ts). */
-  COW = 479;
+  COW = 479,
+  /** Meubles (home.ts). Chaise, canapé (4 par couleur de SOFAS) et étagère : + d, vers où ils sont tournés. Tableau : + 4 * image + d, côté du mur. */
+  TABLE = 485, CHAIR = 486, SOFA = 490, SHELF = 510, PAINTING = 514,
+  /** Jardin : six fleurs, terre labourée, quatre légumes de quatre étapes, trois pousses, feuillage à pommes. */
+  FLOWER = 538, SOIL = 544, CARROT = 545, SAPLING = 561, APPLES = 564;
 export const ANIMALS = [COW, COW + 1, COW + 2, COW + 3, COW + 4, COW + 5];
-  // Prochains identifiants libres : 199, 297 à 299, 350 à 359 pour les rails, puis dès 485 (200 à 209 réservés aux explosifs, 300 à 339 aux aiguillages). Les morceaux sont en 16 bits.
+  // Prochains identifiants libres : 199, 297 à 299, 350 à 359 pour les rails, puis dès 565 (200 à 209 réservés aux explosifs, 300 à 339 aux aiguillages). Les morceaux sont en 16 bits.
 
 /** Les douze teintes : nom, accord au masculin et au féminin, couleur. L'ordre est enregistré dans les sauvegardes. */
 export const HUES: { m: string; f: string; color: number }[] = [
@@ -110,8 +114,11 @@ export const T = {
   and: 93, or: 95,
   /** Six délais éteints, puis allumés. */
   timer: 97,
+  painting: 109, flower: 115,
+  /** Deux couches par légume : en train de pousser, puis mûr. */
+  crop: 121, soil: 129, sapling: 130, apples: 133,
 } as const;
-export const LAYERS = 109;
+export const LAYERS = 134;
 
 export type Pass = 'opaque' | 'cutout' | 'glass' | 'water';
 export interface BlockDef {
@@ -242,6 +249,22 @@ BLOCKS[CABLE] = { ...def('Câble', 0, 0, 0, 0xee8130), solid: false, opaque: fal
 
 ['Vache', 'Mouton', 'Poule', 'Poisson', 'Chien', 'Chat'].forEach((name, i) => { BLOCKS[COW + i] = { ...def(name, 0, 0, 0, [0x6b4630, 0xf2ede0, 0xffffff, 0xff8a3c, 0xc98a4a, 0xe09a4a][i]), solid: false, opaque: false }; });
 
+// ---- Meubles et jardin ----
+/** Couleurs des canapés, en numéros de HUES ; fleurs, légumes et arbres. L'ordre fait partie des identifiants. */
+export const SOFAS = [4, 9, 7, 1, 11], PAINTINGS = 6;
+export const FLOWERS = ['Rose', 'Tulipe', 'Tournesol', 'Marguerite', 'Lavande', 'Bleuet'], SAPLINGS = ['Petit chêne', 'Petit sapin', 'Petit pommier'];
+export const CROPS: { name: string; the: string; tall: number; ball?: true }[] = [{ name: 'Carottes', the: 'Les carottes sont récoltées', tall: 9 }, { name: 'Tomates', the: 'Les tomates sont récoltées', tall: 14 }, { name: 'Blé', the: 'Le blé est récolté', tall: 14 }, { name: 'Citrouille', the: 'La citrouille est récoltée', tall: 8, ball: true }];
+shaped(TABLE, 1, 'Table', T.timber, 0xa8733f, () => ({ floor: true, shade: true }));
+shaped(CHAIR, 4, 'Chaise', T.timber, 0xa8733f);
+SOFAS.forEach((h, i) => shaped(SOFA + 4 * i, 4, `Canapé ${HUES[h].m}`, T.wool + h, HUES[h].color));
+shaped(SHELF, 4, 'Étagère', T.timber, 0xa8733f);
+shaped(PAINTING, 4 * PAINTINGS, 'Tableau', T.timber, 0xa8733f, () => ({ solid: false }));
+FLOWERS.forEach((name, i) => shaped(FLOWER + i, 1, name, T.flower + i, [0xd8343c, 0xf06aa0, 0xf6c22e, 0xffffff, 0x9a6ad0, 0x4a78e0][i], () => THIN));
+BLOCKS[SOIL] = def('Terre labourée', T.soil, T.dirt, T.dirt, 0x6a4630);
+CROPS.forEach(({ name }, i) => shaped(CARROT + 4 * i, 4, name, T.crop + 2 * i, [0xf08a30, 0xd8382e, 0xe6c04a, 0xee8130][i], () => THIN));
+SAPLINGS.forEach((name, i) => shaped(SAPLING + i, 1, name, T.sapling + i, 0x3f8f4a, () => THIN));
+BLOCKS[APPLES] = def('Feuillage à pommes', T.apples, T.apples, T.apples, 0x3f8f4a, 'cutout');
+
 /** Matière à choisir avant sa variante. `short` : nom de chaque variante sous sa case. */
 export interface Family { name: string; ids: number[]; short: string[] }
 /** Onglet de la bibliothèque : des blocs simples, puis des familles s'il y en a. */
@@ -260,10 +283,17 @@ export const LIBRARY: Tab[] = [
   { name: 'Couleurs', ids: [], families: [hues('Laine', WOOL, 'f'), hues('Béton', CONCRETE, 'm'), hues('Verre coloré', STAINED, 'm'), hues('Lumineux', LIGHT, 'm')] },
   { name: 'Objets', ids: [], families: [
     { name: 'Divers', ids: [RAIL, TURBO, SWITCH, CROSS, TRAIN, WAGON, DRILL, SIGN, PLACE], short: ['Rail', BLOCKS[TURBO].name, BLOCKS[SWITCH].name, BLOCKS[CROSS].name, 'Locomotive', 'Wagon', BLOCKS[DRILL].name, 'Panneau', BLOCKS[PLACE].name] },
+    { name: 'Meubles', ids: [TABLE, CHAIR, SHELF, PAINTING], short: ['Table', 'Chaise', 'Étagère', 'Tableau'] },
+    { name: 'Canapés', ids: SOFAS.map((_, i) => SOFA + 4 * i), short: SOFAS.map(h => cap(HUES[h].m)) },
     { name: 'Lumières', ids: [TORCH, LANTERN, CANDLE, TABLE_LAMP, HANGING_LAMP, POST, GARLAND], short: ['Torche', 'Lanterne', 'Bougie', 'Lampe à poser', 'Lampe suspendue', 'Lampadaire', 'Guirlande'] },
     { name: 'Feux', ids: [CAMPFIRE, HEARTH, FLUE, BRAZIER], short: ['Feu de camp', 'Cheminée', 'Conduit', 'Brasero'] },
     { name: 'Lits', ids: BEDS.map((_, i) => BED + 8 * i), short: BEDS.map(h => cap(HUES[h].m)) },
     { name: 'Explosifs', ids: [TNT, KEG, SUPER, MEGA], short: [TNT, KEG, SUPER, MEGA].map(id => BLOCKS[id].name) },
+  ] },
+  { name: 'Jardin', ids: [], families: [
+    { name: 'Fleurs', ids: FLOWERS.map((_, i) => FLOWER + i), short: FLOWERS },
+    { name: 'Potager', ids: [...CROPS.map((_, i) => CARROT + 4 * i), SOIL], short: [...CROPS.map(c => c.name), 'Terre labourée'] },
+    { name: 'Arbres', ids: [...SAPLINGS.map((_, i) => SAPLING + i), APPLES], short: [...SAPLINGS, 'Feuillage à pommes'] },
   ] },
   { name: 'Animaux', ids: [...ANIMALS] },
   { name: 'Mécanismes', ids: [], families: [
@@ -320,4 +350,4 @@ export const waterLevel = (id: number): number => (id === WATER ? 8 : id >= FLOW
 /** Hauteur de la surface dans la case. */
 export const waterHeight = (id: number): number => (waterLevel(id) / 8) * 0.88;
 /** Projette une ombre vers le bas (le verre et l'eau laissent passer la lumière). */
-export const CASTS_SHADE = table((b, id) => b.shade ?? (b.opaque || id === LEAVES));
+export const CASTS_SHADE = table((b, id) => b.shade ?? (b.opaque || id === LEAVES || id === APPLES));
