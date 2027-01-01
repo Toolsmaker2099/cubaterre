@@ -332,6 +332,19 @@ function build(): void {
 }
 build();
 
+const MEANS = new Map<number, number>();
+/** Couleur moyenne d'une texture, sans ses parties vides. */
+export function meanOf(layer: number): number {
+  let c = MEANS.get(layer);
+  if (c === undefined) {
+    const sum = [0, 0, 0], from = layer * S * S * 4;
+    let n = 0;
+    for (let i = from; i < from + S * S * 4; i += 4) if (PIXELS[i + 3]) { n++; for (let k = 0; k < 3; k++) sum[k] += PIXELS[i + k]; }
+    const [r, g, b] = sum.map(v => Math.round(v / Math.max(1, n)));
+    MEANS.set(layer, (c = (r << 16) | (g << 8) | b));
+  }
+  return c;
+}
 export function makeTexture(renderer: THREE.WebGLRenderer): THREE.DataArrayTexture {
   const t = new THREE.DataArrayTexture(PIXELS, S, S, LAYERS);
   t.format = THREE.RGBAFormat;

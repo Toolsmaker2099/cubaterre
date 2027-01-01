@@ -78,6 +78,10 @@ button { cursor: pointer; border: 0; touch-action: manipulation; }
 #acts button.on, .flying #b-fly { background: var(--paper); color: var(--ink); }
 #b-fire { visibility: hidden; background: #ffd257 !important; color: #3a2200; }
 .can-use #b-fire { visibility: visible; }
+/* Juste au-dessus des autres ; à leur gauche quand l'écran est bas. */
+#acts #b-turn { position: absolute; right: 0; bottom: calc(100% + 8px); width: 78px; visibility: hidden; background: var(--paper); color: var(--ink); }
+.can-turn #acts #b-turn { visibility: visible; } .mapping #hud #acts #b-turn { visibility: hidden; }
+@media (max-height: 560px) { #acts #b-turn { right: calc(100% + 8px); bottom: 0; } }
 #hint { position: absolute; left: 50%; top: calc(50% + 26px); translate: -50%; padding: 4px 12px; border-radius: 10px; background: var(--glass); display: none; }
 .can-use:not(.touch):not(.riding) #hint, .info #hint { display: block; width: max-content; max-width: 80vw; text-align: center; }
 #b-up { grid-column: 2; }

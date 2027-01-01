@@ -312,7 +312,9 @@ export class Villagers {
     if (!w.chunks.has(chunkKey(Math.floor(f.x) >> 4, Math.floor(f.z) >> 4))) return;
     if (f.on) {
       const id = w.get(f.on.x, f.on.y, f.on.z);
-      if ((f.act === 'dort' ? !isBed(id) : !isSeat(id)) || this.on.taken(f.on.x, f.on.y, f.on.z)) this.rise(f);
+      // Le siège a été tourné : il tourne avec.
+      if (f.act === 'assis' && isSeat(id)) f.yaw = seatOf(id).yaw;
+      if ((f.act === 'dort' ? !isBed(id) || ((id - BED) & 3) !== f.on.d : !isSeat(id)) || this.on.taken(f.on.x, f.on.y, f.on.z)) this.rise(f);
       else { f.head += ((f.act === 'assis' ? this.glance(f, eye) : 0) - f.head) * (1 - Math.exp(-dt * 5)); return; }
     }
     // Un bloc est arrivé sur lui, ou le sol a disparu.
